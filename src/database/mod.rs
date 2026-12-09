@@ -13,14 +13,20 @@ pub fn connect(root: &Path) -> Result<Connection> {
     db.busy_timeout(Duration::from_secs(5))?;
     db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
     let tx = db.transaction_with_behavior(Immediate)?;
-    match tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
+    let version = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
+    match version {
         0 => {
             tx.execute_batch(include_str!("schema.sql"))?;
             tx.execute_batch(include_str!("report.sql"))?;
         }
         1 => tx.execute_batch(include_str!("report.sql"))?,
-        2 => (),
+        2 | 3 => (),
         _ => return Err("Phiên bản dữ liệu chưa được hỗ trợ".into()),
+    }
+    if version < 3 {
+        tx.execute_batch(
+            "ALTER TABLE groups ADD COLUMN notes TEXT NOT NULL DEFAULT ''; PRAGMA user_version=3;",
+        )?;
     }
     tx.commit()?;
     Ok(db)
@@ -62,13 +68,14 @@ pub struct Group {
     pub account: Option<i64>,
     pub scope: Option<String>,
     pub last_sent: Option<String>,
+    pub notes: String,
     pub avatar: String,
     pub state: Option<String>,
 }
 pub fn groups(db: &Connection) -> Result<Vec<Group>> {
     let mut stmt = db.prepare("SELECT g.id,g.input,g.peer,g.title,g.membership,g.enabled,p.account,p.scope,
        (SELECT MAX(r.sent) FROM publish_results r JOIN publish_intents i ON r.intent=i.id WHERE i.peer=g.peer),
-       (SELECT i.state FROM publish_intents i WHERE i.peer=g.peer AND i.cycle=(SELECT MAX(id) FROM cycles)), g.avatar
+       (SELECT i.state FROM publish_intents i WHERE i.peer=g.peer AND i.cycle=(SELECT MAX(id) FROM cycles)), g.avatar,g.notes
        FROM groups g LEFT JOIN group_permissions p ON p.group_id=g.id AND p.active=1 ORDER BY g.title,g.id")?;
     Ok(stmt
         .query_map([], |r| {
@@ -84,6 +91,7 @@ pub fn groups(db: &Connection) -> Result<Vec<Group>> {
                 last_sent: r.get(8)?,
                 state: r.get(9)?,
                 avatar: r.get(10)?,
+                notes: r.get(11)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?)

@@ -118,6 +118,8 @@ pub enum Pick {
     Evidence,
     Media,
     Import,
+    PresetImport,
+    PresetExport,
     ReportDir,
     Backup,
 }
@@ -130,6 +132,7 @@ impl Pick {
                 &["png", "jpg", "jpeg", "gif", "mp4", "mov", "webp"],
             )),
             Self::Import => Some(("TXT, JSON, CSV", &["txt", "json", "csv"])),
+            Self::PresetImport | Self::PresetExport => Some(("Preset BG_PR3A", &["json"])),
             Self::Evidence => Some(("Ảnh PNG", &["png"])),
             Self::Executable if cfg!(windows) => Some(("Ứng dụng Windows", &["exe"])),
             _ => None,
@@ -161,7 +164,14 @@ impl Pick {
                     if let Some((name, extensions)) = self.filters() {
                         dialog = dialog.add_filter(name, extensions);
                     }
-                    let handles = if folder {
+                    let handles = if matches!(self, Self::PresetExport) {
+                        dialog
+                            .set_file_name("preset.json")
+                            .save_file()
+                            .await
+                            .into_iter()
+                            .collect()
+                    } else if folder {
                         dialog.pick_folder().await.into_iter().collect::<Vec<_>>()
                     } else if matches!(self, Self::Media) {
                         dialog.pick_files().await.unwrap_or_default()
@@ -188,7 +198,13 @@ impl Pick {
                 if let Some((name, extensions)) = self.filters() {
                     dialog = dialog.add_filter(name, extensions);
                 }
-                if folder {
+                if matches!(self, Self::PresetExport) {
+                    dialog
+                        .set_file_name("preset.json")
+                        .save_file()
+                        .into_iter()
+                        .collect()
+                } else if folder {
                     dialog.pick_folder().into_iter().collect()
                 } else if matches!(self, Self::Media) {
                     dialog.pick_files().unwrap_or_default()

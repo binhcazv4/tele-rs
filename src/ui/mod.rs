@@ -86,6 +86,8 @@ struct App {
     reverse: bool,
     group: Option<i64>,
     scope: String,
+    group_notes: String,
+    groups_marked: std::collections::BTreeSet<i64>,
     delete: bool,
     post_id: Option<i64>,
     post: PostData,
@@ -110,7 +112,6 @@ struct App {
     report_allowed: bool,
     qr: Option<Value>,
     password: String,
-    report_time: String,
     test_allowed: bool,
     report_preview: bool,
     log_search: String,
@@ -221,7 +222,6 @@ impl App {
             profiles_dir: cfg.telegram.profiles_directory.clone(),
             join: cfg.groups.auto_join_after_authorized_import,
             schedule_times: cfg.schedule.times.clone(),
-            report_time: cfg.report.daily_time.to_string(),
             root,
             db,
             cfg,
@@ -243,6 +243,8 @@ impl App {
             reverse: false,
             group: None,
             scope: String::new(),
+            group_notes: String::new(),
+            groups_marked: Default::default(),
             delete: false,
             post_id: None,
             draft_snapshot: serde_json::to_string(&draft).unwrap_or_default(),
@@ -331,7 +333,6 @@ impl App {
             self.saved = toml::to_string(&cfg).unwrap_or_default();
             self.profiles_dir = cfg.telegram.profiles_directory.clone();
             self.schedule_times = cfg.schedule.times.clone();
-            self.report_time = cfg.report.daily_time.to_string();
             self.cfg = cfg;
             self.last_config_change = None;
         }
@@ -547,6 +548,33 @@ impl App {
         if self.reverse {
             rows.reverse();
         }
+        if !self.groups_marked.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("Đã chọn {}", self.groups_marked.len()));
+                for (enabled, label) in [
+                    (true, "Bật các nhóm đã chọn"),
+                    (false, "Tắt các nhóm đã chọn"),
+                ] {
+                    if ui.small_button(label).clicked() {
+                        let result = (|| -> Result<()> {
+                            let tx = self.db.transaction()?;
+                            for group in &self.groups_marked {
+                                tx.execute(
+                                    "UPDATE groups SET enabled=? WHERE id=?",
+                                    params![enabled, group],
+                                )?;
+                            }
+                            tx.commit()?;
+                            Ok(())
+                        })();
+                        self.outcome(result, "Đã lưu trạng thái nhóm");
+                    }
+                }
+                if ui.small_button("Bỏ chọn").clicked() {
+                    self.groups_marked.clear();
+                }
+            });
+        }
         if rows.is_empty() {
             components::empty(
                 ui,
@@ -560,13 +588,25 @@ impl App {
                 for g in &rows[range] {
                     ui.horizontal(|ui| {
                         self.avatar(ui, &g.avatar);
-                        let mut enabled = g.enabled;
-                        if ui.checkbox(&mut enabled, "").changed() {
-                            let _ = self.db.execute(
-                                "UPDATE groups SET enabled=? WHERE id=?",
-                                params![enabled, g.id],
-                            );
+                        let mut marked = self.groups_marked.contains(&g.id);
+                        if ui
+                            .checkbox(&mut marked, "")
+                            .on_hover_text("Chọn nhóm cho thao tác nhiều dòng")
+                            .changed()
+                        {
+                            if marked {
+                                self.groups_marked.insert(g.id);
+                            } else {
+                                self.groups_marked.remove(&g.id);
+                            }
                         }
+                        ui.label(if g.account.is_some() && g.enabled {
+                            "Đã duyệt"
+                        } else if !g.enabled {
+                            "Đã tắt"
+                        } else {
+                            "Chưa duyệt"
+                        });
                         if ui
                             .selectable_label(
                                 self.group == Some(g.id),
@@ -580,6 +620,7 @@ impl App {
                         {
                             self.group = Some(g.id);
                             self.scope = g.scope.clone().unwrap_or_default();
+                            self.group_notes = g.notes.clone();
                             self.delete = false;
                         }
                     });
@@ -590,11 +631,28 @@ impl App {
             self.avatar(ui, &g.avatar);
             ui.label(format!(
                 "{} · {} · {}",
-                g.membership,
-                g.state.as_deref().unwrap_or("chờ"),
+                local_state(&g.membership),
+                local_state(g.state.as_deref().unwrap_or("chờ")),
                 g.last_sent.as_deref().unwrap_or("chưa đăng")
             ));
             ui.label(&g.input);
+            components::heading(ui, "Ghi chú");
+            let note = ui.add(
+                egui::TextEdit::multiline(&mut self.group_notes)
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(2),
+            );
+            if note.lost_focus() && self.group_notes != g.notes {
+                self.outcome(
+                    self.db
+                        .execute(
+                            "UPDATE groups SET notes=? WHERE id=?",
+                            params![self.group_notes, g.id],
+                        )
+                        .map_err(Into::into),
+                    "Đã lưu ghi chú",
+                );
+            }
             ui.label("Bằng chứng và phạm vi quyền đăng của tài khoản đã chọn");
             ui.text_edit_multiline(&mut self.scope);
             if let Some(account) = self.account
@@ -917,6 +975,10 @@ impl App {
             if ui.add_enabled(!self.preset_id.trim().is_empty()&&!self.preset_body.trim().is_empty(),egui::Button::new("Lưu preset")).clicked(){
                 self.outcome(self.db.execute("INSERT INTO presets VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,body=excluded.body",params![self.preset_id,self.preset_title,self.preset_body]).map_err(Into::into),"Đã lưu preset");
             }
+            ui.horizontal(|ui|{
+                if ui.button("Nhập preset…").clicked(){self.pick(Pick::PresetImport,ui.ctx());}
+                if ui.add_enabled(!self.preset_id.is_empty(),egui::Button::new("Xuất preset…")).clicked(){self.pick(Pick::PresetExport,ui.ctx());}
+            });
             if components::path(ui,&mut self.import,"TXT, JSON hoặc CSV"){self.pick(Pick::Import,ui.ctx());}
             if ui.button("Nhập vào kho").clicked(){
                 let result=(||->Result<usize>{
@@ -1318,6 +1380,32 @@ impl App {
             Pick::Executable => self.cfg.telegram.executable = text,
             Pick::CaptureDir => self.cfg.capture.output_directory = text,
             Pick::Evidence => self.capture_path = text,
+            Pick::PresetImport => {
+                let result = (|| -> Result<core::PresetFile> {
+                    let preset: core::PresetFile = serde_json::from_slice(&fs::read(first)?)?;
+                    preset.validate()?;
+                    Ok(preset)
+                })();
+                if let Some(preset) =
+                    self.outcome(result, "Đã nạp preset. Bấm Lưu preset để áp dụng.")
+                {
+                    self.preset_id = preset.id;
+                    self.preset_title = preset.title;
+                    self.preset_body = preset.body;
+                }
+            }
+            Pick::PresetExport => {
+                let result = (|| -> Result<()> {
+                    let preset = core::PresetFile {
+                        id: self.preset_id.clone(),
+                        title: self.preset_title.clone(),
+                        body: self.preset_body.clone(),
+                    };
+                    preset.validate()?;
+                    core::atomic(first, &serde_json::to_vec_pretty(&preset)?)
+                })();
+                self.outcome(result, "Đã xuất preset");
+            }
             Pick::Import => self.import = text,
             Pick::ReportDir => self.cfg.report.output_directory = text,
             Pick::Media => {
@@ -1419,7 +1507,7 @@ impl App {
         egui::ScrollArea::vertical()
             .id_salt("publication-records")
             .max_height(325.)
-            .show_rows(ui, 50., records.len(), |ui, visible| {
+            .show_rows(ui, 72., records.len(), |ui, visible| {
                 for item in &records[visible] {
                     egui::Frame::new()
                         .fill(Color32::from_gray(20))
@@ -1441,6 +1529,7 @@ impl App {
                                     }
                                     self.selected_report = None;
                                 }
+                                self.avatar(ui, &item.image);
                                 ui.vertical(|ui| {
                                     ui.add(
                                         egui::Label::new(RichText::new(&item.post).strong())
@@ -1449,8 +1538,9 @@ impl App {
                                     ui.add(
                                         egui::Label::new(
                                             RichText::new(format!(
-                                                "#{} · {} · {}",
+                                                "#{} · Lượt {} · {} · {}",
                                                 item.id,
+                                                item.run,
                                                 item.group,
                                                 self.cfg.local(item.sent).format("%d/%m %H:%M")
                                             ))
@@ -1459,6 +1549,19 @@ impl App {
                                         )
                                         .truncate(),
                                     );
+                                    ui.horizontal_wrapped(|ui| {
+                                        if !item.link.is_empty() {
+                                            ui.hyperlink_to("Bài gốc", &item.link);
+                                        }
+                                        if !item.image.is_empty()
+                                            && ui.small_button("Ảnh bằng chứng").clicked()
+                                        {
+                                            self.outcome(
+                                                platform::open(Path::new(&item.image)),
+                                                "Đã mở ảnh",
+                                            );
+                                        }
+                                    });
                                 });
                             });
                         });
@@ -1466,7 +1569,7 @@ impl App {
             });
         let configured = report::target(&self.db).ok().flatten().is_some();
         ui.separator();
-        if !configured {
+        if !configured && !records.is_empty() {
             ui.label("Cần xác thực tài khoản báo cáo và nhóm nhận.");
             if ui.button("Thiết lập nhóm nhận").clicked() {
                 self.node = Some(7);
@@ -1794,9 +1897,14 @@ impl App {
                 _ => (),
             }
         }
-        if ui.button("Đăng xuất / đổi tài khoản").clicked() {
-            self.cfg.report.enabled = false;
-            self.task(Task::Logout);
+        if self.qr.is_some() || report::identity(&self.db).ok().flatten().is_some() {
+            ui.menu_button("Tài khoản", |ui| {
+                if ui.button("Đăng xuất / đổi tài khoản").clicked() {
+                    self.cfg.report.enabled = false;
+                    self.task(Task::Logout);
+                    ui.close_menu();
+                }
+            });
         }
         ui.separator();
         ui.horizontal(|ui| {
@@ -1833,13 +1941,16 @@ impl App {
                 info["peer"]
             ));
         }
-        for (t, label) in [
-            (core::ReportTiming::AfterRun, "Sau lượt"),
-            (core::ReportTiming::AfterCapture, "Sau chụp ảnh"),
-            (core::ReportTiming::Daily, "Cuối ngày"),
-        ] {
-            ui.radio_value(&mut self.cfg.report.timing, t, label);
-        }
+        components::heading(ui, "Thời điểm gửi");
+        components::segmented(
+            ui,
+            &mut self.cfg.report.timing,
+            &[
+                (core::ReportTiming::AfterRun, "Sau lượt"),
+                (core::ReportTiming::AfterCapture, "Sau chụp ảnh"),
+                (core::ReportTiming::Daily, "Cuối ngày"),
+            ],
+        );
         egui::ComboBox::from_id_salt("report-images")
             .selected_text(match self.cfg.report.images {
                 core::ReportImages::Individual => "Ảnh riêng",
@@ -1891,10 +2002,7 @@ impl App {
         ui.collapsing("Nâng cao", |ui| {
             ui.checkbox(&mut self.cfg.report.as_file, "Gửi ảnh dạng file");
             ui.label("Giờ tổng hợp");
-            ui.text_edit_singleline(&mut self.report_time);
-            if let Ok(time) = parse_time(&self.report_time) {
-                self.cfg.report.daily_time = time;
-            }
+            ui.horizontal(|ui| components::time(ui, &mut self.cfg.report.daily_time));
             if components::path(ui, &mut self.cfg.report.output_directory, "Thư mục báo cáo") {
                 self.pick(Pick::ReportDir, ui.ctx());
             }
@@ -1906,7 +2014,9 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(format!(
                     "#{} · {} · {} ảnh",
-                    item.id, item.state, item.images
+                    item.id,
+                    local_state(&item.state),
+                    item.images
                 ));
                 if matches!(item.state.as_str(), "failed" | "uncertain" | "sending")
                     && ui.small_button("Gửi lại / đối soát").clicked()
@@ -1918,9 +2028,18 @@ impl App {
     }
 }
 
-pub fn parse_time(value: &str) -> Result<chrono::NaiveTime> {
-    Ok(chrono::NaiveTime::parse_from_str(value, "%H:%M:%S")
-        .or_else(|_| chrono::NaiveTime::parse_from_str(value, "%H:%M"))?)
+fn local_state(state: &str) -> &str {
+    match state {
+        "member" => "Đã tham gia",
+        "not_member" => "Chưa tham gia",
+        "unknown" => "Chưa xác minh",
+        "queued" => "Đang chờ",
+        "sending" => "Đang gửi",
+        "sent" | "confirmed" => "Đã xác nhận",
+        "uncertain" => "Cần đối soát",
+        "failed" => "Có lỗi",
+        _ => state,
+    }
 }
 
 fn button_primary(label: &str) -> egui::Button<'_> {

@@ -68,6 +68,7 @@ def main():
             (ROOT / "README.md", "README.md"),
             (ROOT / "CHANGELOG.md", "CHANGELOG.md"),
             (ROOT / "assets/bg_pr3a.svg", "bg_pr3a.svg"),
+            (ROOT / "assets/bg_pr3a.png", "bg_pr3a.png"),
             (ROOT / "spec.json", "spec.json"),
             (ROOT / "config/config.example.toml", "config.example.toml"),
             (ROOT / "assets/DejaVu-LICENSE.txt", "DejaVu-LICENSE.txt"),

@@ -493,13 +493,15 @@ pub struct Published {
     pub post: String,
     pub group: String,
     pub link: String,
+    pub run: i64,
+    pub image: String,
 }
 
 const PUBLICATIONS: &str = "SELECT r.intent,r.sent,
     coalesce(json_extract(v.data,'$.title'),'Bài đã đăng'),
-    coalesce(nullif(g.title,''),CAST(i.peer AS TEXT)),r.link
+    coalesce(nullif(g.title,''),CAST(i.peer AS TEXT)),r.link,i.run,coalesce(c.path,'')
     FROM publish_results r JOIN publish_intents i ON i.id=r.intent
-    JOIN post_versions v ON v.id=i.version LEFT JOIN groups g ON g.peer=i.peer";
+    JOIN post_versions v ON v.id=i.version LEFT JOIN groups g ON g.peer=i.peer LEFT JOIN captures c ON r.intent=c.intent";
 
 fn published_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Published> {
     Ok(Published {
@@ -514,6 +516,8 @@ fn published_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Published> {
         post: row.get(2)?,
         group: row.get(3)?,
         link: row.get(4)?,
+        run: row.get(5)?,
+        image: row.get(6)?,
     })
 }
 

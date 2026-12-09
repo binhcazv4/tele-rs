@@ -198,3 +198,29 @@ pub fn import(path: &Path, default_preset: &str) -> Result<Vec<PostData>> {
     }
     Ok(items)
 }
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresetFile {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+}
+
+impl PresetFile {
+    pub fn validate(&self) -> Result<()> {
+        if self.id.is_empty()
+            || self.id.len() > 80
+            || !self
+                .id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+            || self.title.trim().is_empty()
+            || self.body.trim().is_empty()
+            || self.body.len() > 16_000
+        {
+            return Err("Preset cần mã chữ/số hợp lệ, tiêu đề và nội dung".into());
+        }
+        Ok(())
+    }
+}
