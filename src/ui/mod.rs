@@ -1236,24 +1236,20 @@ impl eframe::App for App {
             },
         ];
         let old_node = self.node;
-        let mut save = false;
-        egui::CentralPanel::default()
+        let canvas = egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
-            .show(ctx, |ui| {
-                save = self.layout.draw(ui, &mut self.node, &summaries);
-            });
-        if self.node.is_some()
-            && (self.node != old_node
-                || ctx.input(|i| {
-                    i.pointer.primary_clicked()
-                        && i.pointer
-                            .hover_pos()
-                            .is_some_and(|p| ctx.available_rect().contains(p))
-                }))
-        {
+            .show(ctx, |ui| self.layout.draw(ui, &mut self.node, &summaries));
+        let clicked_canvas = ctx.input(|input| {
+            input.pointer.primary_clicked()
+                && input
+                    .pointer
+                    .hover_pos()
+                    .is_some_and(|pos| canvas.response.rect.contains(pos))
+        });
+        if self.node.is_some() && (self.node != old_node || clicked_canvas) {
             self.inspector = true;
         }
-        if save {
+        if canvas.inner {
             self.save_layout();
         }
         if self.cfg.general.auto_save
