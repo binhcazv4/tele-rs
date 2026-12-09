@@ -94,7 +94,7 @@ def main():
         print(f"{name}: CPython {runtime['python']}, Telethon {runtime['version']}, schema {runtime['session_schema']}")
         extension = "zip" if windows else "gztar"
         output = Path(shutil.make_archive(str(args.output / name), extension, work, name))
-        (args.output / f"{name}.sha256").write_text(f"{sha256(output)}  {output.name}\n", encoding="ascii")
+        (args.output / f"{name}.sha256").write_text(f"{sha256(output)}  {output.name}\n", encoding="ascii", newline="\n")
 
 
 if __name__ == "__main__":

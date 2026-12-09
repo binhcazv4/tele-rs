@@ -91,7 +91,7 @@ jobs:
         run: |
           test -f BG_PR3A-windows-x64.zip
           test -f BG_PR3A-linux-x64.tar.gz
-          cat *.sha256 | sort -k2 > SHA256SUMS
+          sed 's/\r$//' *.sha256 | sort -k2 > SHA256SUMS
           sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

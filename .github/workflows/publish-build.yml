@@ -1,0 +1,58 @@
+name: BG_PR3A Publish verified build
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Native workflow run ID
+        type: string
+        required: true
+      tag:
+        description: Existing tag matching the native build
+        type: string
+        required: true
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-22.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NATIVE_RUN_ID: ${{ inputs.run_id }}
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - name: Verify build provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$NATIVE_RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq '.sha')
+          run_sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$NATIVE_RUN_ID" --jq             'select(.status == "completed" and .path == ".github/workflows/build.yml") | .head_sha')
+          test "$tag_sha" = "$run_sha"
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$NATIVE_RUN_ID/jobs" --jq             '[.jobs[] | select(.conclusion == "success" and (.name | startswith("native (")))] | length')
+          test "$count" -ge 2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run_id }}
+          pattern: BG_PR3A-*
+          path: dist
+          merge-multiple: true
+      - name: Verify and publish
+        shell: bash
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          test -f BG_PR3A-windows-x64.zip
+          test -f BG_PR3A-linux-x64.tar.gz
+          sed 's/\r$//' BG_PR3A-*.sha256 | sort -k2 > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          archives=(BG_PR3A-linux-x64.tar.gz BG_PR3A-windows-x64.zip)
+          if test -f BG_PR3A-linux-arm64.tar.gz; then archives+=(BG_PR3A-linux-arm64.tar.gz); fi
+          for archive in "${archives[@]}"; do
+            grep -Fq "  $archive" SHA256SUMS
+          done
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "BG_PR3A $RELEASE_TAG" --generate-notes "${archives[@]}" SHA256SUMS
