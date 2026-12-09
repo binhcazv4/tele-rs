@@ -332,6 +332,34 @@ impl App {
         }
     }
     fn accounts(&mut self, ui: &mut egui::Ui) {
+        ui.label(RichText::new("API Telegram").strong());
+        ui.horizontal(|ui| {
+            ui.label("API ID");
+            ui.add(egui::DragValue::new(&mut self.cfg.telegram.api_id).range(0..=i32::MAX as u32));
+        });
+        ui.horizontal(|ui| {
+            ui.label("API hash");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.cfg.telegram.api_hash)
+                    .id(egui::Id::new("telegram-api-hash"))
+                    .password(true)
+                    .desired_width((ui.available_width() - 8.).max(100.))
+                    .hint_text("32 ký tự hệ 16"),
+            );
+        });
+        let valid_hash = self.cfg.telegram.api_hash.is_empty()
+            || core::Telegram::valid_api_hash(&self.cfg.telegram.api_hash);
+        if !valid_hash {
+            ui.colored_label(Color32::LIGHT_RED, "API hash cần đúng 32 ký tự hệ 16.");
+        }
+        if ui
+            .add_enabled(valid_hash, button_primary("Lưu cấu hình API"))
+            .clicked()
+        {
+            self.save_config();
+        }
+        ui.separator();
+        ui.label(RichText::new("Profile đăng bài").strong());
         ui.label("Thư mục cha chứa profile");
         ui.add(
             egui::TextEdit::singleline(&mut self.profiles_dir)
@@ -1059,6 +1087,14 @@ impl App {
                             }
                         });
                         ui.menu_button("Cấu hình", |ui| {
+                            if ui.button("API Telegram").clicked() {
+                                self.node = Some(0);
+                                self.inspector = true;
+                                ctx.memory_mut(|memory| {
+                                    memory.request_focus(egui::Id::new("telegram-api-hash"))
+                                });
+                                ui.close_menu();
+                            }
                             if ui.button("Mở tệp").clicked() {
                                 self.outcome(
                                     platform::open(&Config::path(&self.root)),

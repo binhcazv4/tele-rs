@@ -257,7 +257,7 @@ fn run_cli() -> Result<()> {
             if open {
                 platform::open(&Config::path(&root))?;
             } else {
-                print!("{}", toml::to_string_pretty(&cfg)?);
+                print!("{}", cfg.redacted_toml()?);
             }
         }
         Action::History { day, csv } => history(&db, &cfg, day, csv)?,
@@ -276,7 +276,7 @@ fn run_cli() -> Result<()> {
             output(
                 &json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"display":platform::display_server(),"database":"ok",
                 "desktop":platform::desktop_executable(Path::new(&cfg.telegram.profiles_directory),&cfg.telegram.executable),
-                "api_configured":std::env::var_os("TG_API_HASH").is_some()&&(cfg.telegram.api_id>0||std::env::var_os("TG_API_ID").is_some()),
+                "api_configured":cfg.telegram.api_configured(),
                 "worker":worker.as_ref().map_err(ToString::to_string)}),
             )?;
             worker?;

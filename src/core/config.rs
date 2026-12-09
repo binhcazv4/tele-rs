@@ -2,7 +2,7 @@ use crate::Result;
 use chrono::{DateTime, NaiveTime, Utc};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
-use std::{fs, io::Write, path::Path};
+use std::{env, fmt, fs, io::Write, path::Path};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -27,12 +27,47 @@ pub struct General {
     pub timezone: Tz,
     pub auto_save: bool,
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Telegram {
     pub api_id: u32,
+    #[serde(default)]
+    pub api_hash: String,
     pub profiles_directory: String,
     pub executable: String,
+}
+impl fmt::Debug for Telegram {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Telegram")
+            .field("api_id", &self.api_id)
+            .field("api_hash_set", &!self.api_hash.is_empty())
+            .field("profiles_directory", &self.profiles_directory)
+            .field("executable", &self.executable)
+            .finish()
+    }
+}
+impl Telegram {
+    pub fn valid_api_hash(hash: &str) -> bool {
+        hash.len() == 32 && hash.bytes().all(|c| c.is_ascii_hexdigit())
+    }
+
+    pub fn credentials(&self) -> (String, String) {
+        let id = env::var("TG_API_ID")
+            .ok()
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| self.api_id.to_string());
+        let hash = env::var("TG_API_HASH")
+            .ok()
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| self.api_hash.clone());
+        (id, hash)
+    }
+
+    pub fn api_configured(&self) -> bool {
+        let (id, hash) = self.credentials();
+        id.parse::<i32>().is_ok_and(|id| id > 0) && Self::valid_api_hash(&hash)
+    }
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -111,6 +146,10 @@ impl Default for Config {
 
 impl Config {
     pub fn validate(&self) -> Result<()> {
+        if !self.telegram.api_hash.is_empty() && !Telegram::valid_api_hash(&self.telegram.api_hash)
+        {
+            return Err("Telegram API hash cần đúng 32 ký tự hệ 16".into());
+        }
         super::report::template(
             &self.report.template,
             &super::report::VARIABLES.map(|key| (key, String::from("0"))),
@@ -150,6 +189,13 @@ impl Config {
     pub fn save(&self, root: &Path) -> Result<()> {
         self.validate()?;
         atomic(&Self::path(root), toml::to_string_pretty(self)?.as_bytes())
+    }
+    pub fn redacted_toml(&self) -> Result<String> {
+        let mut display = self.clone();
+        if !display.telegram.api_hash.is_empty() {
+            display.telegram.api_hash = "[ẩn]".into();
+        }
+        Ok(toml::to_string_pretty(&display)?)
     }
     pub fn local(&self, time: DateTime<Utc>) -> DateTime<Tz> {
         time.with_timezone(&self.general.timezone)

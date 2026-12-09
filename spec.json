@@ -320,7 +320,7 @@
       "Xác thực session bằng kết nối thật khi người dùng cho phép; lưu trạng thái và cache tên/avatar",
       "Nếu cần dùng Desktop làm bằng chứng, xác nhận đúng tài khoản; không suy đoán hai phiên là cùng account chỉ vì chung thư mục"
     ],
-    "secrets": "api_id/api_hash nhập ở Inspector/config an toàn hoặc biến môi trường; ưu tiên OS credential store nếu có; config mẫu chỉ chứa placeholder; không commit session, tdata, token, mật khẩu, số điện thoại thật hoặc avatar vào repo. Gitignore và redact log bắt buộc."
+    "secrets": "API ID và API hash có thể nhập ở Inspector Tài khoản hoặc config.toml. Biến môi trường TG_API_ID và TG_API_HASH ghi đè giá trị trong tệp. GUI che ký tự và đầu ra CLI/log che hash. Config mẫu không có khóa thật; dữ liệu thật không commit."
   },
   "group_import": {
     "source": "Chỉ link do người dùng nhập, không quét danh sách chat hay tự phát hiện nhóm ngoài danh sách.",

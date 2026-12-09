@@ -352,3 +352,25 @@ fn publication_log_reports_only_confirmed_selected_posts_to_the_previewed_group(
     );
     Ok(())
 }
+
+#[test]
+fn telegram_hash_round_trips_in_config_but_is_redacted_in_output() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let legacy = core::EXAMPLE.replace("api_hash = \"\"\n", "");
+    fs::write(Config::path(root.path()), legacy)?;
+    let mut config = Config::load(root.path())?;
+    assert!(config.telegram.api_hash.is_empty());
+    config.telegram.api_id = 123456;
+    let hash = "0123456789abcdef".repeat(2);
+    config.telegram.api_hash.clone_from(&hash);
+    config.save(root.path())?;
+    let loaded = Config::load(root.path())?;
+    assert_eq!(loaded.telegram.api_hash, hash);
+    assert!(loaded.redacted_toml()?.contains("[ẩn]"));
+    assert!(!loaded.redacted_toml()?.contains(&hash));
+    assert!(!format!("{loaded:?}").contains(&hash));
+    config.telegram.api_hash = "broken".into();
+    assert!(config.save(root.path()).is_err());
+    assert_eq!(Config::load(root.path())?.telegram.api_hash, hash);
+    Ok(())
+}

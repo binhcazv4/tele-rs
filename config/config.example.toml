@@ -5,6 +5,7 @@ auto_save = true
 
 [telegram]
 api_id = 0
+api_hash = ""
 profiles_directory = ""
 executable = "auto"
 

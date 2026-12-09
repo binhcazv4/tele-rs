@@ -63,19 +63,14 @@ impl Worker {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
+        let (api_id, api_hash) = config.telegram.credentials();
         let mut child = cmd
             .arg("-I")
             .arg("-u")
             .arg(script)
             .env("TG_WORKER_DATA", std::fs::canonicalize(root)?)
-            .env(
-                "TG_API_ID",
-                env::var("TG_API_ID").unwrap_or_else(|_| config.telegram.api_id.to_string()),
-            )
-            .env(
-                "TG_API_HASH",
-                env::var_os("TG_API_HASH").unwrap_or_default(),
-            )
+            .env("TG_API_ID", api_id)
+            .env("TG_API_HASH", api_hash)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
