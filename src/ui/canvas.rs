@@ -66,6 +66,7 @@ impl Default for Layout {
 pub struct Interaction {
     pub save: bool,
     pub action: Option<usize>,
+    pub selected_node: bool,
 }
 
 impl Layout {
@@ -102,6 +103,7 @@ impl Layout {
         let mut result = Interaction {
             save: false,
             action: None,
+            selected_node: false,
         };
         let (_, view) = ui.allocate_space(ui.available_size());
         let canvas = ui.interact(view, ui.id().with("canvas"), egui::Sense::drag());
@@ -268,6 +270,7 @@ impl Layout {
             );
             if header_response.clicked() || header_response.drag_started() {
                 *selected = Some(index);
+                result.selected_node = true;
             }
             if fold.clicked() {
                 self.collapsed[index] = !self.collapsed[index];
@@ -294,6 +297,7 @@ impl Layout {
                 );
                 if body_click.clicked() || action.clicked() {
                     *selected = Some(index);
+                    result.selected_node = true;
                 }
                 if action.clicked() {
                     result.action = Some(index);

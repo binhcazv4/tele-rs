@@ -1498,7 +1498,6 @@ impl eframe::App for App {
                 self.cfg.ui.inspector_width = width.clamp(350., 660.);
             }
         }
-        let old_node = self.node;
         let canvas = egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ctx, |ui| {
@@ -1532,7 +1531,7 @@ impl eframe::App for App {
                 self.layout.draw(ui, &mut self.node, &summaries)
             })
             .inner;
-        if self.node.is_some() && self.node != old_node {
+        if self.node.is_some() && canvas.selected_node {
             self.inspector = true;
         }
         if let Some(action) = canvas.action {
