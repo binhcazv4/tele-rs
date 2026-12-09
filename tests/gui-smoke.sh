@@ -11,7 +11,7 @@ trap cleanup EXIT
 LIBGL_ALWAYS_SOFTWARE=1 "$binary" --data-dir "$test_dir/data" >"$test_dir/app.log" 2>&1 &
 pid="$!"
 for _ in {1..50}; do
-  window="$(xwininfo -root -tree | awk '/"TELEGRAM \/ RS":/ && !found {print $1; found=1}')"
+  window="$(xdotool search --onlyvisible --name '^TELEGRAM / RS$' 2>/dev/null | awk 'NR == 1 {print}' || true)"
   if [[ -n "$window" && -f "$test_dir/data/state.db" ]]; then
     break
   fi
