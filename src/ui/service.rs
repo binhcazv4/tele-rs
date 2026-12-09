@@ -28,6 +28,7 @@ pub enum Task {
     Target(String),
     Test,
     Retry(i64),
+    SelectedReport(report::SelectedReport),
 }
 pub enum Reply {
     Message(String),
@@ -162,6 +163,10 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                     Some(Task::Retry(id)) => {
                         report::retry(&root, &db, &config, worker, id)?;
                         "Đã xử lý báo cáo".into()
+                    }
+                    Some(Task::SelectedReport(report)) => {
+                        let count = report::send_selected(&root, &mut db, &config, worker, report)?;
+                        format!("Đã xác nhận {count} tin báo cáo")
                     }
                     Some(Task::Logout) => {
                         report::logout(&db, worker)?;

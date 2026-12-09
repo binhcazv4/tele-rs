@@ -296,3 +296,59 @@ fn crash_recovery_retains_uncertain_delivery() -> Result<()> {
     assert!(core::preview(&db, &cfg, Utc::now())?.entries.is_empty());
     Ok(())
 }
+
+#[test]
+fn publication_log_reports_only_confirmed_selected_posts_to_the_previewed_group() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let cfg = Config::load(root.path())?;
+    let mut db = fixture(root.path())?;
+    let plan = core::preview(&db, &cfg, Utc::now())?;
+    let run = db::save_plan(&db, &plan)?;
+    assert!(report::recent_publications(&db)?.is_empty());
+
+    let mut worker = Mock::default();
+    worker
+        .replies
+        .push_back(Ok(json!({"message":905,"link":"https://t.me/teamone/905"})));
+    core::run(root.path(), &mut db, &cfg, &mut worker, run)?;
+    let records = report::recent_publications(&db)?;
+    assert_eq!(records.len(), 1);
+    let id = records[0].id;
+    assert!(report::prepare_selected(&db, &cfg, &[id]).is_err());
+
+    report::remember_identity(&db, &json!({"state":"ready","id":88}))?;
+    worker.replies.push_back(Ok(
+        json!({"peer":-75,"title":"Nhận báo cáo","membership":"member"}),
+    ));
+    report::set_target(&db, &mut worker, "https://t.me/reporting", false)?;
+    assert!(report::prepare_selected(&db, &cfg, &[id, i64::MAX]).is_err());
+    let preview = report::prepare_selected(&db, &cfg, &[id, id])?;
+    assert_eq!(preview.post_count, 1);
+    assert!(preview.messages[0].contains("Tiêu đề"));
+    assert!(preview.messages[0].contains("https://t.me/teamone/905"));
+
+    db.execute("UPDATE report_target SET peer=-76", [])?;
+    assert!(
+        report::send_selected(root.path(), &mut db, &cfg, &mut worker, preview.clone()).is_err()
+    );
+    assert_eq!(worker.calls.len(), 2);
+    db.execute("UPDATE report_target SET peer=-75", [])?;
+
+    worker.replies.push_back(Ok(json!({"messages":[149]})));
+    assert_eq!(
+        report::send_selected(root.path(), &mut db, &cfg, &mut worker, preview.clone())?,
+        1
+    );
+    report::send_selected(root.path(), &mut db, &cfg, &mut worker, preview)?;
+    assert_eq!(worker.calls.len(), 3);
+    assert_eq!(worker.calls[2]["op"], "report_send");
+    assert_eq!(worker.calls[2]["peer"], -75);
+    assert_eq!(worker.calls[2]["account"], 88);
+    assert!(
+        worker.calls[2]["html"]
+            .as_str()
+            .unwrap()
+            .contains("Nhóm thử")
+    );
+    Ok(())
+}

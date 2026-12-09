@@ -44,7 +44,9 @@ Chỉ định executable của virtualenv qua `TGMANAGER_PYTHON` nếu chạy t�
 5. Nếu Telegram báo FloodWait, công cụ ghi thời điểm hết hạn chờ và không đổi tài khoản. Trạng thái `uncertain` cho biết có thể Telegram đã nhận yêu cầu; công cụ giữ nguyên hàng đợi và không tự gửi lại. Đối chiếu với Telegram trước khi quyết định nghiệp vụ tiếp theo. Bài đã dùng hoặc đang giữ để đối soát không quay lại kho chưa dùng.
 6. Node **Lịch chạy** lưu lịch theo múi giờ IANA, một lần, hằng ngày hoặc theo thứ ISO, với nhiều khung giờ. Chọn **Lưu và duyệt lịch** để chốt nhóm có quyền, cấu hình phân bổ và nguyên tắc mở vòng mới. Khi bị thu hồi quyền, cấu hình khác phạm vi duyệt hoặc hết bài, lịch tạm dừng. GUI kiểm tra lịch khi mở. Bật `worker.background_enabled` và chạy `tgmanager daemon` nếu muốn chạy nền riêng. Tùy chọn **Chạy bù** chọn khung gần nhất.
 
-Canvas hỗ trợ Space+kéo để pan, Ctrl+cuộn để zoom, kéo tiêu đề node, F để fit, Esc bỏ chọn, Ctrl+Z hoàn tác layout, Ctrl+P mở xem trước, Ctrl+L mở log và Ctrl+, mở config.
+Các node chính nằm trên hàng ngang Nhóm → Phân bổ → Đăng bài → Chụp ảnh → Gửi báo cáo. Tài khoản, Kho bài, Lịch chạy và Log nằm ở các nhánh. Bấm nút trên node để thao tác nhanh. Inspector bên phải mở rộng được bằng cách kéo mép trái. Bấm **Xếp lại** để về bố cục mặc định.
+
+Canvas hỗ trợ Space+kéo để pan, Ctrl+cuộn để zoom, kéo tiêu đề node, F để fit, Esc bỏ chọn, Ctrl+Z hoàn tác layout, Ctrl+P mở xem trước, Ctrl+L mở node Log và Ctrl+, mở config.
 
 ## Bằng chứng và báo cáo
 
@@ -57,6 +59,10 @@ Node **Gửi báo cáo** mặc định tắt.
 3. Chọn gửi sau lượt, sau mỗi ảnh hoặc cuối ngày theo giờ tùy chỉnh. Chọn ảnh riêng, ảnh tổng hợp từ các ảnh đã lưu hoặc cả hai. Sau đó bật nút tự động. Mặc định gửi các ảnh riêng thành album tối đa 10 mục, kèm một tin tổng kết riêng sau lượt. Tin gửi im lặng. Có thể chọn gửi ảnh dạng file. Khi nguồn chỉ có biên nhận, báo cáo giữ nhãn biên nhận trên PNG.
 4. Mục **Nâng cao** chỉnh giờ và mẫu. Các biến là `{{date}}`, `{{time}}`, `{{account_count}}`, `{{group_count}}`, `{{success_count}}`, `{{failed_count}}`, `{{screenshot_count}}`, `{{rotation_progress}}` và `{{duration}}`. Số liệu xuất bản và trạng thái gửi được giữ riêng.
 5. **Gửi thử** cần xác nhận và gửi một tin thật. **Gửi lại / đối soát** chỉ xử lý tác vụ báo cáo đã lưu. Khi kết quả chưa xác định, worker tìm mã đối soát trong tin nhắn của chính tài khoản tại nhóm nhận đã duyệt. Nếu chưa tìm được tin, tác vụ giữ trạng thái chưa xác định. Không có cơ chế tự gửi lại khi chưa đủ bằng chứng.
+
+### Báo cáo từ bài đã đăng
+
+Mở node **Log bài đã đăng**, lọc hoặc tick từng bài Telegram đã xác nhận, rồi bấm **Xem trước báo cáo đã chọn**. Inspector hiện nhóm nhận và nội dung gồm tiêu đề, nhóm, thời điểm và liên kết nếu có. Bấm **Gửi báo cáo đã xem** để gửi bằng tài khoản báo cáo. Báo cáo lựa chọn là văn bản và có thể chia thành nhiều tin nhắn. Khi cùng lựa chọn đã gửi, thao tác lại không nhân đôi. Lỗi hoặc kết quả chưa xác định được xử lý tại **Gửi báo cáo**.
 
 ## CLI
 

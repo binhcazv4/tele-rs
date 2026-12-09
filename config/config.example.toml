@@ -30,7 +30,7 @@ windows_per_batch = 5
 output_directory = "screenshots"
 
 [ui]
-inspector_width = 320
+inspector_width = 440
 
 [logging]
 level = "info"

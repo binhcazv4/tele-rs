@@ -1,5 +1,5 @@
 {
-  "spec_version": "1.1",
+  "spec_version": "1.2",
   "project": "TELEGRAM / RS",
   "language": "vi-VN",
   "agent_instruction": "Đọc toàn bộ đặc tả này, kiểm tra repository hiện tại và mã GTK cũ nếu có, lập kế hoạch ngắn rồi trực tiếp triển khai, chạy kiểm thử, sửa lỗi và thiết lập CI build Windows + Linux. Không chỉ trả về kế hoạch hay mockup. Ưu tiên tái sử dụng code, ít phụ thuộc, ít thao tác, không dùng AI runtime. Tự quyết định chi tiết nhỏ hợp lý và ghi lại các điểm chưa kiểm chứng trong README. Chỉ vận hành trên tài khoản do người dùng quản lý và nhóm đã cho phép đăng nội dung; không gửi thật trong CI hoặc kiểm thử mặc định.",
@@ -57,11 +57,11 @@
   },
   "ui": {
     "theme": {
-      "background": "#000000",
-      "node_background": "#141414",
-      "node_header": "#202020",
-      "border": "#333333",
-      "accent": "#73C9A6",
+      "background": "#0B1119",
+      "node_background": "#151D29",
+      "node_header": "#151D29",
+      "border": "#2D3A49",
+      "accent": "#77DDB8",
       "text": "#EAEAEA",
       "muted_text": "#888888",
       "animations": false,
@@ -81,15 +81,15 @@
         "Mở config"
       ],
       "center": "Canvas node chiếm toàn bộ vùng còn lại; không sidebar trái, không dashboard riêng, không tab chính.",
-      "right": "Inspector mặc định 320 logical px, kéo giãn, thu gọn; click node đổi nội dung, giữ vị trí cuộn và bộ lọc riêng từng node. Mọi lựa chọn nghiệp vụ và danh sách ở đây; không mở popup cho thao tác thông thường.",
+      "right": "Inspector mặc định 440 logical px, kéo giãn, thu gọn; click node đổi nội dung, giữ vị trí cuộn và bộ lọc riêng từng node. Mọi lựa chọn nghiệp vụ và danh sách ở đây; không mở popup cho thao tác thông thường.",
       "bottom": "Panel log thu gọn mặc định, kéo thay đổi chiều cao; thanh trạng thái tổng luôn hiển thị.",
       "no_focus_steal": true
     },
     "canvas": {
       "fixed_dot_background": true,
-      "dot_spacing_logical_px": 16,
-      "dot_radius_logical_px": 0.8,
-      "dot_color": "#303030",
+      "dot_spacing_logical_px": 20,
+      "dot_radius_logical_px": 0.75,
+      "dot_color": "#1F2B37",
       "render_layers": [
         "Nền chấm bi vẽ theo tọa độ viewport, không nhận pan/zoom",
         "Dây nối theo tọa độ world",
@@ -211,6 +211,17 @@
             "Thời điểm, loại ảnh, tổng kết",
             "Xem trước, gửi thử và đối soát"
           ]
+        },
+        {
+          "id": "log",
+          "title": "Log bài đã đăng",
+          "summary": "Số bài đã xác nhận",
+          "inspector": [
+            "Lọc theo tiêu đề, nhóm hoặc ID",
+            "Chọn bài đã đăng",
+            "Xem trước đích và nội dung",
+            "Gửi báo cáo văn bản qua tài khoản báo cáo"
+          ]
         }
       ],
       "edges": [
@@ -241,8 +252,32 @@
         [
           "capture",
           "report"
+        ],
+        [
+          "publish",
+          "log"
+        ],
+        [
+          "log",
+          "report"
         ]
-      ]
+      ],
+      "preferred_layout": {
+        "main": [
+          "groups",
+          "allocation",
+          "publish",
+          "capture",
+          "report"
+        ],
+        "branches": [
+          "accounts",
+          "posts",
+          "schedule",
+          "log"
+        ],
+        "node_quick_actions": true
+      }
     },
     "interaction": {
       "auto_save": true,
@@ -526,7 +561,7 @@
     },
     "ui": {
       "theme": "pure_black",
-      "inspector_width": 320,
+      "inspector_width": 440,
       "fixed_dots": true,
       "animations": false,
       "popup": false,
@@ -659,6 +694,7 @@
       "rotation_progress",
       "duration"
     ],
-    "recovery": "SQLite với khóa duy nhất theo đơn vị gửi; tách publish/capture/report. Đối soát marker trước khi thử lại kết quả chưa xác định. Chặn FloodWait và không đổi tài khoản."
+    "recovery": "SQLite với khóa duy nhất theo đơn vị gửi; tách publish/capture/report. Đối soát marker trước khi thử lại kết quả chưa xác định. Chặn FloodWait và không đổi tài khoản.",
+    "manual_from_log": "Cho phép xác nhận gửi tài khoản báo cáo từ các kết quả Telegram đã xác nhận, xem trước nơi gửi và nội dung văn bản, chống gửi trùng cho cùng lựa chọn và đích."
   }
 }

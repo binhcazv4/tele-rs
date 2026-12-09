@@ -1,43 +1,73 @@
 use eframe::egui::{self, Color32, Rect, Stroke, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
-pub const NODES: [(&str, &str); 8] = [
-    ("accounts", "Tài khoản"),
-    ("groups", "Nhóm"),
-    ("posts", "Kho bài"),
-    ("allocation", "Phân bổ"),
-    ("schedule", "Lịch chạy"),
-    ("publish", "Đăng bài"),
-    ("capture", "Chụp ảnh"),
-    ("report", "Gửi báo cáo"),
+pub const NODES: [(&str, &str, &str); 9] = [
+    ("accounts", "Tài khoản", "Quét profile"),
+    ("groups", "Nhóm", "Nhập liên kết"),
+    ("posts", "Kho bài", "Bài mới"),
+    ("allocation", "Phân bổ", "Xem phân bổ"),
+    ("schedule", "Lịch chạy", "Chỉnh lịch"),
+    ("publish", "Đăng bài", "Xem trước lượt"),
+    ("capture", "Chụp ảnh", "Ảnh gần nhất"),
+    ("report", "Gửi báo cáo", "Xem tổng kết"),
+    ("log", "Log bài đã đăng", "Chọn bài"),
 ];
-const EDGES: [(usize, usize); 7] = [(0, 3), (1, 3), (2, 3), (3, 5), (4, 5), (5, 6), (6, 7)];
+const EDGES: [(usize, usize); 9] = [
+    (0, 3),
+    (1, 3),
+    (2, 3),
+    (3, 5),
+    (4, 5),
+    (5, 6),
+    (6, 7),
+    (5, 8),
+    (8, 7),
+];
+const PRIMARY: &[usize] = &[1, 3, 5, 6, 7];
+const WIDTH: f32 = 154.;
+const HEIGHT: f32 = 109.;
+const STEP: f32 = 210.;
+const ROW: f32 = 145.;
+pub const ACCENT: Color32 = Color32::from_rgb(119, 221, 184);
+pub const MUTED: Color32 = Color32::from_rgb(150, 164, 180);
+const OUTLINE: Color32 = Color32::from_rgb(45, 58, 73);
+
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
 pub struct Layout {
-    positions: [[f32; 2]; 8],
-    collapsed: [bool; 8],
+    positions: [[f32; 2]; NODES.len()],
+    collapsed: [bool; NODES.len()],
     pan: [f32; 2],
     zoom: f32,
+    auto_fit: bool,
 }
 impl Default for Layout {
     fn default() -> Self {
         Self {
             positions: [
-                [35., 35.],
-                [35., 150.],
-                [35., 265.],
-                [245., 95.],
-                [245., 245.],
-                [455., 150.],
-                [665., 150.],
-                [875., 150.],
+                [0., 0.],
+                [0., ROW],
+                [0., ROW * 2.],
+                [STEP, ROW],
+                [STEP * 2., ROW * 2.],
+                [STEP * 2., ROW],
+                [STEP * 3., ROW],
+                [STEP * 4., ROW],
+                [STEP * 3., ROW * 2.],
             ],
-            collapsed: [false; 8],
+            collapsed: [false; NODES.len()],
             pan: [0., 0.],
-            zoom: 0.8,
+            zoom: 1.,
+            auto_fit: true,
         }
     }
 }
+
+pub struct Interaction {
+    pub save: bool,
+    pub action: Option<usize>,
+}
+
 impl Layout {
     pub fn valid(&self) -> bool {
         self.zoom.is_finite()
@@ -49,188 +79,253 @@ impl Layout {
                 .chain(self.pan.iter())
                 .all(|x| x.is_finite() && x.abs() < 1e6)
     }
+    pub fn fit(&mut self) {
+        self.auto_fit = true;
+    }
+    fn fit_view(&mut self, view: Rect) {
+        let bounds = self.positions.iter().fold(Rect::NOTHING, |bounds, p| {
+            bounds.union(Rect::from_min_size(pos2(p[0], p[1]), vec2(WIDTH, HEIGHT)))
+        });
+        self.zoom = ((view.width() - 54.) / bounds.width())
+            .min((view.height() - 62.) / bounds.height())
+            .clamp(0.3, 1.4);
+        let pan = view.size() * 0.5 - bounds.center().to_vec2() * self.zoom;
+        self.pan = [pan.x, pan.y];
+    }
+
     pub fn draw(
         &mut self,
         ui: &mut egui::Ui,
         selected: &mut Option<usize>,
-        summaries: &[String; 8],
-    ) -> bool {
-        let mut save = false;
+        summaries: &[String; NODES.len()],
+    ) -> Interaction {
+        let mut result = Interaction {
+            save: false,
+            action: None,
+        };
         let (_, view) = ui.allocate_space(ui.available_size());
         let canvas = ui.interact(view, ui.id().with("canvas"), egui::Sense::drag());
-        let p = ui.painter_at(view);
-        p.rect_filled(view, 0., Color32::BLACK);
-        let mut y = view.min.y + 8.;
-        while y < view.max.y {
-            let mut x = view.min.x + 8.;
-            while x < view.max.x {
-                p.circle_filled(pos2(x, y), 0.8, Color32::from_rgb(48, 48, 48));
-                x += 16.;
+        let painter = ui.painter_at(view);
+        painter.rect_filled(view, 0., Color32::from_rgb(11, 17, 25));
+        let mut y = view.top() + 10.;
+        while y < view.bottom() {
+            let mut x = view.left() + 10.;
+            while x < view.right() {
+                painter.circle_filled(pos2(x, y), 0.75, Color32::from_rgb(31, 43, 55));
+                x += 20.;
             }
-            y += 16.;
+            y += 20.;
         }
-        let space = ui.input(|i| i.key_down(egui::Key::Space));
-        if space && canvas.dragged() {
-            let d = ui.input(|i| i.pointer.delta());
-            self.pan[0] += d.x;
-            self.pan[1] += d.y;
-        }
-        save |= canvas.drag_stopped();
-        if let Some(mouse) = ui
-            .input(|i| i.pointer.hover_pos())
-            .filter(|x| view.contains(*x))
-        {
-            let scroll = ui.input(|i| {
+
+        let (space, fit, escape, pointer, delta, scroll) = ui.input(|i| {
+            (
+                i.key_down(egui::Key::Space),
+                i.key_pressed(egui::Key::F),
+                i.key_pressed(egui::Key::Escape),
+                i.pointer.hover_pos(),
+                i.pointer.delta(),
                 if i.modifiers.ctrl {
                     i.raw_scroll_delta.y
                 } else {
                     0.
-                }
-            });
-            if scroll != 0. {
-                let old = self.zoom;
-                self.zoom = (old * (scroll / 420.).exp()).clamp(0.3, 2.5);
-                let local = mouse - view.min;
-                let p = local - (local - Vec2::from(self.pan)) * (self.zoom / old);
-                self.pan = [p.x, p.y];
-                save = true;
-            }
-        }
-        if !ui.ctx().wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::F)) {
-            let min = pos2(
-                self.positions.iter().map(|p| p[0]).fold(f32::MAX, f32::min),
-                self.positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min),
-            );
-            let max = pos2(
-                self.positions
-                    .iter()
-                    .map(|p| p[0] + 166.)
-                    .fold(f32::MIN, f32::max),
-                self.positions
-                    .iter()
-                    .map(|p| p[1] + 76.)
-                    .fold(f32::MIN, f32::max),
-            );
-            let size = max - min;
-            self.zoom = ((view.width() - 40.) / size.x)
-                .min((view.height() - 40.) / size.y)
-                .clamp(0.3, 2.5);
-            let origin = view.size() * 0.5 - (min.to_vec2() + size * 0.5) * self.zoom;
-            self.pan = [origin.x, origin.y];
-            save = true;
-        }
-        let zoom = self.zoom;
-        let base = view.min + Vec2::from(self.pan);
-        let rects: [Rect; 8] = std::array::from_fn(|i| {
-            Rect::from_min_size(
-                base + Vec2::from(self.positions[i]) * zoom,
-                vec2(166., if self.collapsed[i] { 28. } else { 72. }) * zoom,
+                },
             )
         });
-        let accent = Color32::from_rgb(115, 201, 166);
-        for (a, b) in EDGES {
-            let start = rects[a].right_center();
-            let end = rects[b].left_center();
-            if !Rect::from_two_pos(start, end)
-                .expand(100. * zoom)
+        if fit && !ui.ctx().wants_keyboard_input() {
+            self.fit();
+            result.save = true;
+        }
+        if self.auto_fit {
+            self.fit_view(view);
+        }
+        if space && canvas.dragged() {
+            self.auto_fit = false;
+            self.pan[0] += delta.x;
+            self.pan[1] += delta.y;
+        }
+        result.save |= canvas.drag_stopped();
+        if let Some(mouse) = pointer.filter(|p| view.contains(*p))
+            && scroll != 0.
+        {
+            self.auto_fit = false;
+            let old = self.zoom;
+            self.zoom = (old * (scroll / 420.).exp()).clamp(0.3, 2.5);
+            let local = mouse - view.min;
+            let pan = local - (local - Vec2::from(self.pan)) * (self.zoom / old);
+            self.pan = [pan.x, pan.y];
+            result.save = true;
+        }
+        let scale = self.zoom;
+        let base = view.min + Vec2::from(self.pan);
+        let rects: [Rect; NODES.len()] = std::array::from_fn(|i| {
+            Rect::from_min_size(
+                base + Vec2::from(self.positions[i]) * scale,
+                vec2(WIDTH, if self.collapsed[i] { 38. } else { HEIGHT }) * scale,
+            )
+        });
+        for (from, to) in EDGES {
+            let branch = !PRIMARY.contains(&from) || !PRIMARY.contains(&to);
+            let y = |r: Rect| r.top() + 18. * scale;
+            let (a, b) = if from == 4 {
+                (rects[from].center_top(), rects[to].center_bottom())
+            } else {
+                (
+                    pos2(rects[from].right(), y(rects[from])),
+                    pos2(rects[to].left(), y(rects[to])),
+                )
+            };
+            if !Rect::from_two_pos(a, b)
+                .expand(60. * scale)
                 .intersects(view)
             {
                 continue;
             }
-            let bend = (end.x - start.x).abs().max(45. * zoom) * 0.6;
-            p.add(egui::epaint::CubicBezierShape::from_points_stroke(
-                [start, start + vec2(bend, 0.), end - vec2(bend, 0.), end],
+            let bend = (b.x - a.x).abs().clamp(35. * scale, 220. * scale) * 0.6;
+            let (p, q) = if from == 4 {
+                (a - vec2(0., 24. * scale), b + vec2(0., 24. * scale))
+            } else {
+                (a + vec2(bend, 0.), b - vec2(bend, 0.))
+            };
+            let color = if branch {
+                Color32::from_rgb(67, 85, 113)
+            } else {
+                Color32::from_rgb(77, 160, 142)
+            };
+            painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                [a, p, q, b],
                 false,
                 Color32::TRANSPARENT,
-                Stroke::new(1.3, accent.gamma_multiply(0.65)),
+                Stroke::new(1.5, color),
             ));
+            painter.circle_filled(a, 2.6 * scale, color);
+            painter.circle_filled(b, 2.6 * scale, color);
         }
-        for (i, rect) in rects.into_iter().enumerate() {
+        for (index, rect) in rects.into_iter().enumerate() {
             if !rect.intersects(view) {
                 continue;
             }
-            let header = Rect::from_min_size(rect.min, vec2(rect.width(), 28. * zoom));
-            let toggle = Rect::from_min_max(
-                pos2(header.right() - 28. * zoom, header.top()),
+            let (id, title, label) = NODES[index];
+            let is_selected = *selected == Some(index);
+            let header = Rect::from_min_size(rect.min, vec2(rect.width(), 36. * scale));
+            let fold_area = Rect::from_min_max(
+                pos2(header.right() - 24. * scale, header.top()),
                 header.right_bottom(),
             );
-            let drag = Rect::from_min_max(header.min, pos2(toggle.left(), header.bottom()));
-            let head = ui.interact(
-                drag,
-                ui.id().with(NODES[i].0),
+            let drag_area = Rect::from_min_max(header.min, pos2(fold_area.left(), header.bottom()));
+            let header_response = ui.interact(
+                drag_area,
+                ui.id().with((id, "header")),
                 egui::Sense::click_and_drag(),
             );
-            let click = ui.interact(
-                rect,
-                ui.id().with((NODES[i].0, "body")),
-                egui::Sense::click(),
-            );
             let fold = ui.interact(
-                toggle,
-                ui.id().with((NODES[i].0, "toggle")),
+                fold_area,
+                ui.id().with((id, "toggle")),
                 egui::Sense::click(),
             );
-            if head.clicked() || click.clicked() || head.drag_started() {
-                *selected = Some(i);
-            }
-            if fold.clicked() {
-                self.collapsed[i] = !self.collapsed[i];
-                save = true;
-            }
-            if head.dragged() {
-                let d = ui.input(|i| i.pointer.delta());
-                let target = if space {
-                    &mut self.pan
-                } else {
-                    &mut self.positions[i]
-                };
-                let scale = if space { 1. } else { zoom };
-                target[0] += d.x / scale;
-                target[1] += d.y / scale;
-            }
-            save |= head.drag_stopped();
-            p.rect_filled(rect, 4., Color32::from_gray(20));
-            p.rect_filled(header, 4., Color32::from_gray(32));
-            p.rect_stroke(
+            let body = Rect::from_min_max(pos2(rect.left(), header.bottom()), rect.right_bottom());
+            let button_area = Rect::from_min_max(
+                rect.left_bottom() + vec2(10., -35.) * scale,
+                rect.right_bottom() + vec2(-10., -10.) * scale,
+            );
+            painter.rect_filled(
                 rect,
-                4.,
-                Stroke::new(
-                    1.,
-                    if *selected == Some(i) {
-                        accent
-                    } else {
-                        Color32::from_gray(51)
-                    },
-                ),
+                8,
+                if is_selected {
+                    Color32::from_rgb(23, 38, 48)
+                } else {
+                    Color32::from_rgb(21, 29, 41)
+                },
+            );
+            painter.rect_stroke(
+                rect,
+                8,
+                Stroke::new(1., if is_selected { ACCENT } else { OUTLINE }),
                 egui::StrokeKind::Inside,
             );
-            p.text(
-                header.left_center() + vec2(9. * zoom, 0.),
+            let dot = pos2(rect.left() + 12. * scale, header.center().y);
+            painter.circle_filled(
+                dot,
+                2.7 * scale,
+                if PRIMARY.contains(&index) {
+                    ACCENT
+                } else {
+                    Color32::from_rgb(145, 164, 220)
+                },
+            );
+            painter.text(
+                dot + vec2(9. * scale, 0.),
                 egui::Align2::LEFT_CENTER,
-                NODES[i].1,
-                egui::FontId::proportional(14. * zoom),
-                Color32::from_gray(234),
+                title,
+                egui::FontId::proportional(14. * scale),
+                Color32::from_rgb(232, 240, 248),
             );
-            p.text(
-                toggle.center(),
+            painter.text(
+                fold_area.center(),
                 egui::Align2::CENTER_CENTER,
-                if self.collapsed[i] { "+" } else { "−" },
-                egui::FontId::proportional(13. * zoom),
-                accent,
+                if self.collapsed[index] { "+" } else { "−" },
+                egui::FontId::proportional(13. * scale),
+                MUTED,
             );
-            if !self.collapsed[i] {
-                p.with_clip_rect(rect.intersect(view)).text(
-                    rect.left_bottom() + vec2(9. * zoom, -15. * zoom),
-                    egui::Align2::LEFT_BOTTOM,
-                    &summaries[i],
-                    egui::FontId::proportional(12. * zoom),
-                    Color32::from_gray(170),
+            if header_response.clicked() || header_response.drag_started() {
+                *selected = Some(index);
+            }
+            if fold.clicked() {
+                self.collapsed[index] = !self.collapsed[index];
+                result.save = true;
+            }
+            if header_response.dragged() {
+                self.auto_fit = false;
+                if space {
+                    self.pan[0] += delta.x;
+                    self.pan[1] += delta.y;
+                } else {
+                    self.positions[index][0] += delta.x / scale;
+                    self.positions[index][1] += delta.y / scale;
+                }
+            }
+            result.save |= header_response.drag_stopped();
+            if !self.collapsed[index] {
+                let body_click =
+                    ui.interact(body, ui.id().with((id, "body")), egui::Sense::click());
+                let action = ui.interact(
+                    button_area,
+                    ui.id().with((id, "action")),
+                    egui::Sense::click(),
+                );
+                if body_click.clicked() || action.clicked() {
+                    *selected = Some(index);
+                }
+                if action.clicked() {
+                    result.action = Some(index);
+                }
+                painter.with_clip_rect(rect.intersect(view)).text(
+                    pos2(rect.left() + 11. * scale, header.bottom() + 14. * scale),
+                    egui::Align2::LEFT_CENTER,
+                    &summaries[index],
+                    egui::FontId::proportional(12. * scale),
+                    MUTED,
+                );
+                painter.rect_filled(
+                    button_area,
+                    5,
+                    if action.hovered() {
+                        Color32::from_rgb(46, 70, 82)
+                    } else {
+                        Color32::from_rgb(34, 47, 61)
+                    },
+                );
+                painter.text(
+                    button_area.center(),
+                    egui::Align2::CENTER_CENTER,
+                    label,
+                    egui::FontId::proportional(11.5 * scale),
+                    Color32::from_rgb(210, 227, 235),
                 );
             }
         }
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if escape && !ui.ctx().wants_keyboard_input() {
             *selected = None;
         }
-        save
+        result
     }
 }

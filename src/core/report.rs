@@ -485,6 +485,157 @@ pub fn test(
     dispatch(root, db, config, worker, id, false)
 }
 
+/// One entry for a post confirmed by Telegram, using its stored publication version.
+#[derive(Debug)]
+pub struct Published {
+    pub id: i64,
+    pub sent: DateTime<Utc>,
+    pub post: String,
+    pub group: String,
+    pub link: String,
+}
+
+const PUBLICATIONS: &str = "SELECT r.intent,r.sent,
+    coalesce(json_extract(v.data,'$.title'),'Bài đã đăng'),
+    coalesce(nullif(g.title,''),CAST(i.peer AS TEXT)),r.link
+    FROM publish_results r JOIN publish_intents i ON i.id=r.intent
+    JOIN post_versions v ON v.id=i.version LEFT JOIN groups g ON g.peer=i.peer";
+
+fn published_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Published> {
+    Ok(Published {
+        id: row.get(0)?,
+        sent: row.get::<_, String>(1)?.parse().map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                1,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })?,
+        post: row.get(2)?,
+        group: row.get(3)?,
+        link: row.get(4)?,
+    })
+}
+
+pub fn recent_publications(db: &Connection) -> Result<Vec<Published>> {
+    let mut query = db.prepare(&format!("{PUBLICATIONS} ORDER BY r.intent DESC LIMIT 250"))?;
+    Ok(query
+        .query_map([], published_row)?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+#[derive(Clone)]
+pub struct SelectedReport {
+    route: (i64, i64),
+    key: String,
+    pub destination: String,
+    pub messages: Vec<String>,
+    pub post_count: usize,
+}
+
+pub fn prepare_selected(db: &Connection, config: &Config, ids: &[i64]) -> Result<SelectedReport> {
+    use sha2::{Digest, Sha256};
+
+    let ids: std::collections::BTreeSet<_> = ids.iter().copied().collect();
+    if ids.is_empty() || ids.len() > 250 {
+        return Err("Chọn từ 1 đến 250 bài đã đăng".into());
+    }
+    let route = recipients(db)?;
+    let target = target(db)?.ok_or("Cần chọn nhóm báo cáo")?;
+    let destination = format!(
+        "{} · ID {}",
+        target["title"].as_str().unwrap_or("Nhóm nhận"),
+        route.1
+    );
+    let mut query = db.prepare(&format!("{PUBLICATIONS} WHERE r.intent=?"))?;
+    let mut messages = Vec::new();
+    let heading = format!("Báo cáo bài đã đăng · {} bài", ids.len());
+    let mut page = heading.clone();
+    let mut hash = Sha256::new();
+    hash.update(route.0.to_le_bytes());
+    hash.update(route.1.to_le_bytes());
+    for id in &ids {
+        hash.update(id.to_le_bytes());
+        let record = query.query_row([id], published_row)?;
+        let post: String = record
+            .post
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(180)
+            .collect();
+        let group: String = record
+            .group
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(120)
+            .collect();
+        let link: String = record.link.chars().take(600).collect();
+        let line = format!(
+            "\n\n#{id} · {} · {group}\n{post}{}",
+            config.local(record.sent).format("%d/%m/%Y %H:%M"),
+            if link.is_empty() {
+                String::new()
+            } else {
+                format!("\n{link}")
+            }
+        );
+        if page.encode_utf16().count() + line.encode_utf16().count() > 3700 {
+            messages.push(std::mem::replace(&mut page, heading.clone()));
+        }
+        page.push_str(&line);
+    }
+    messages.push(page);
+    Ok(SelectedReport {
+        route,
+        key: format!("selected:{:x}", hash.finalize()),
+        destination,
+        messages,
+        post_count: ids.len(),
+    })
+}
+
+pub fn send_selected(
+    root: &Path,
+    db: &mut Connection,
+    config: &Config,
+    worker: &mut dyn Telegram,
+    report: SelectedReport,
+) -> Result<usize> {
+    if recipients(db)? != report.route {
+        return Err("Tài khoản hoặc nhóm nhận đã thay đổi. Hãy xem trước lại.".into());
+    }
+    let tx = db.transaction()?;
+    let mut jobs = Vec::new();
+    for (index, text) in report.messages.into_iter().enumerate() {
+        let key = format!("{}:{index}", report.key);
+        enqueue(&tx, report.route, None, &key, config, vec![text], vec![])?;
+        jobs.push(
+            tx.query_row("SELECT id FROM reports WHERE report_key=?", [&key], |row| {
+                row.get::<_, i64>(0)
+            })?,
+        );
+    }
+    tx.commit()?;
+    for id in &jobs {
+        dispatch(root, db, config, worker, *id, false)?;
+        let sent = db.query_row(
+            "SELECT status='sent' FROM reports WHERE id=?",
+            [id],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if !sent {
+            return Err(
+                "Có báo cáo chưa xác nhận. Mở node Gửi báo cáo để thử lại hoặc đối soát.".into(),
+            );
+        }
+    }
+    Ok(jobs.len())
+}
+
 struct Batch<'a> {
     key: &'a str,
     run: Option<i64>,
