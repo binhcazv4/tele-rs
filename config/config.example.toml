@@ -32,6 +32,7 @@ output_directory = "screenshots"
 
 [ui]
 inspector_width = 440
+tray_enabled = false
 
 [logging]
 level = "info"
@@ -47,5 +48,6 @@ timing = "after_run"
 images = "individual"
 summary = true
 as_file = false
+output_directory = "reports"
 daily_time = "20:00:00"
 template = "Báo cáo {{date}} {{time}}\nTài khoản: {{account_count}} · Nhóm: {{group_count}}\nThành công: {{success_count}} · Lỗi: {{failed_count}} · Ảnh: {{screenshot_count}}\nTiến độ vòng: {{rotation_progress}} · Thời lượng: {{duration}}"

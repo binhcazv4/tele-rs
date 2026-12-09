@@ -10,7 +10,7 @@ pub const NODES: [(&str, &str, &str); 9] = [
     ("publish", "Đăng bài", "Xem trước lượt"),
     ("capture", "Chụp ảnh", "Ảnh gần nhất"),
     ("report", "Gửi báo cáo", "Xem tổng kết"),
-    ("log", "Log bài đã đăng", "Chọn bài"),
+    ("log", "Lịch sử", "Chọn bài"),
 ];
 const EDGES: [(usize, usize); 9] = [
     (0, 3),
@@ -30,7 +30,7 @@ const STEP: f32 = 210.;
 const ROW: f32 = 145.;
 pub const ACCENT: Color32 = Color32::from_rgb(119, 221, 184);
 pub const MUTED: Color32 = Color32::from_rgb(150, 164, 180);
-const OUTLINE: Color32 = Color32::from_rgb(45, 58, 73);
+const OUTLINE: Color32 = Color32::from_gray(48);
 
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
@@ -40,6 +40,8 @@ pub struct Layout {
     pan: [f32; 2],
     zoom: f32,
     auto_fit: bool,
+    pub locked: bool,
+    pub minimap: bool,
 }
 impl Default for Layout {
     fn default() -> Self {
@@ -59,6 +61,8 @@ impl Default for Layout {
             pan: [0., 0.],
             zoom: 1.,
             auto_fit: true,
+            locked: false,
+            minimap: false,
         }
     }
 }
@@ -67,6 +71,30 @@ pub struct Interaction {
     pub save: bool,
     pub action: Option<usize>,
     pub selected_node: bool,
+}
+
+pub fn load_icons(ctx: &egui::Context) -> [egui::TextureHandle; NODES.len()] {
+    let files: [&[u8]; 9] = [
+        include_bytes!("../../assets/icons/accounts.png"),
+        include_bytes!("../../assets/icons/groups.png"),
+        include_bytes!("../../assets/icons/posts.png"),
+        include_bytes!("../../assets/icons/allocation.png"),
+        include_bytes!("../../assets/icons/schedule.png"),
+        include_bytes!("../../assets/icons/publish.png"),
+        include_bytes!("../../assets/icons/capture.png"),
+        include_bytes!("../../assets/icons/report.png"),
+        include_bytes!("../../assets/icons/log.png"),
+    ];
+    std::array::from_fn(|index| {
+        let image = image::load_from_memory(files[index])
+            .expect("icon PNG")
+            .into_rgba8();
+        let color = egui::ColorImage::from_rgba_unmultiplied(
+            [image.width() as usize, image.height() as usize],
+            image.as_raw(),
+        );
+        ctx.load_texture(NODES[index].0, color, egui::TextureOptions::LINEAR)
+    })
 }
 
 impl Layout {
@@ -99,6 +127,7 @@ impl Layout {
         ui: &mut egui::Ui,
         selected: &mut Option<usize>,
         summaries: &[String; NODES.len()],
+        icons: &[egui::TextureHandle; NODES.len()],
     ) -> Interaction {
         let mut result = Interaction {
             save: false,
@@ -108,12 +137,12 @@ impl Layout {
         let (_, view) = ui.allocate_space(ui.available_size());
         let canvas = ui.interact(view, ui.id().with("canvas"), egui::Sense::drag());
         let painter = ui.painter_at(view);
-        painter.rect_filled(view, 0., Color32::from_rgb(11, 17, 25));
+        painter.rect_filled(view, 0., Color32::BLACK);
         let mut y = view.top() + 10.;
         while y < view.bottom() {
             let mut x = view.left() + 10.;
             while x < view.right() {
-                painter.circle_filled(pos2(x, y), 0.75, Color32::from_rgb(31, 43, 55));
+                painter.circle_filled(pos2(x, y), 0.75, Color32::from_gray(37));
                 x += 20.;
             }
             y += 20.;
@@ -233,9 +262,9 @@ impl Layout {
                 rect,
                 8,
                 if is_selected {
-                    Color32::from_rgb(23, 38, 48)
+                    Color32::from_gray(25)
                 } else {
-                    Color32::from_rgb(21, 29, 41)
+                    Color32::from_gray(20)
                 },
             );
             painter.rect_stroke(
@@ -245,9 +274,10 @@ impl Layout {
                 egui::StrokeKind::Inside,
             );
             let dot = pos2(rect.left() + 12. * scale, header.center().y);
-            painter.circle_filled(
-                dot,
-                2.7 * scale,
+            painter.image(
+                icons[index].id(),
+                Rect::from_center_size(dot + vec2(3. * scale, 0.), vec2(14., 14.) * scale),
+                Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
                 if PRIMARY.contains(&index) {
                     ACCENT
                 } else {
@@ -255,7 +285,7 @@ impl Layout {
                 },
             );
             painter.text(
-                dot + vec2(9. * scale, 0.),
+                dot + vec2(15. * scale, 0.),
                 egui::Align2::LEFT_CENTER,
                 title,
                 egui::FontId::proportional(14. * scale),
@@ -276,7 +306,7 @@ impl Layout {
                 self.collapsed[index] = !self.collapsed[index];
                 result.save = true;
             }
-            if header_response.dragged() {
+            if header_response.dragged() && (!self.locked || space) {
                 self.auto_fit = false;
                 if space {
                     self.pan[0] += delta.x;
@@ -313,9 +343,9 @@ impl Layout {
                     button_area,
                     5,
                     if action.hovered() {
-                        Color32::from_rgb(46, 70, 82)
+                        Color32::from_gray(52)
                     } else {
-                        Color32::from_rgb(34, 47, 61)
+                        Color32::from_gray(34)
                     },
                 );
                 painter.text(
@@ -326,6 +356,35 @@ impl Layout {
                     Color32::from_rgb(210, 227, 235),
                 );
             }
+        }
+        if self.minimap {
+            let map = Rect::from_min_size(view.right_bottom() - vec2(153., 87.), vec2(141., 75.));
+            let world = self.positions.iter().fold(Rect::NOTHING, |r, p| {
+                r.union(Rect::from_min_size(pos2(p[0], p[1]), vec2(WIDTH, HEIGHT)))
+            });
+            let scale = (map.width() / world.width()).min(map.height() / world.height()) * 0.86;
+            let project = |p: egui::Pos2| map.center() + (p - world.center()) * scale;
+            painter.rect_filled(map, 6, Color32::from_gray(17));
+            painter.rect_stroke(map, 6, Stroke::new(1., OUTLINE), egui::StrokeKind::Inside);
+            for (index, p) in self.positions.iter().enumerate() {
+                painter.rect_filled(
+                    Rect::from_min_size(project(pos2(p[0], p[1])), vec2(WIDTH, HEIGHT) * scale),
+                    2,
+                    if *selected == Some(index) {
+                        ACCENT
+                    } else {
+                        Color32::from_gray(80)
+                    },
+                );
+            }
+            let top_left = pos2(-self.pan[0] / self.zoom, -self.pan[1] / self.zoom);
+            let bottom_right = top_left + view.size() / self.zoom;
+            painter.with_clip_rect(map).rect_stroke(
+                Rect::from_two_pos(project(top_left), project(bottom_right)),
+                0,
+                Stroke::new(1., Color32::from_gray(220)),
+                egui::StrokeKind::Inside,
+            );
         }
         if escape && !ui.ctx().wants_keyboard_input() {
             *selected = None;

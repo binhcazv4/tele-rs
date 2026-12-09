@@ -195,3 +195,42 @@ pub fn tick(
         }
     }
 }
+
+pub fn next(db: &Connection, config: &Config, now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>> {
+    if !config.schedule.enabled {
+        return Ok(None);
+    }
+    let spec: Option<String> = db
+        .query_row(
+            "SELECT spec FROM schedules WHERE active=1 ORDER BY id DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(spec) = spec else { return Ok(None) };
+    let schedule: Approved = serde_json::from_str(&spec)?;
+    let date = now.with_timezone(&schedule.timezone).date_naive();
+    let dates = match schedule.kind {
+        ScheduleKind::OneShot { date } => vec![date],
+        _ => (0..=7)
+            .filter_map(|n| date.checked_add_signed(Duration::days(n)))
+            .collect(),
+    };
+    Ok(dates
+        .into_iter()
+        .filter(|day| match &schedule.kind {
+            ScheduleKind::DaysOfWeek { days } => days.contains(&day.weekday().number_from_monday()),
+            _ => true,
+        })
+        .flat_map(|day| {
+            schedule.times.iter().filter_map(move |time| {
+                schedule
+                    .timezone
+                    .from_local_datetime(&day.and_time(*time))
+                    .earliest()
+                    .map(|time| time.with_timezone(&Utc))
+            })
+        })
+        .filter(|time| *time > now && *time > schedule.approved)
+        .min())
+}

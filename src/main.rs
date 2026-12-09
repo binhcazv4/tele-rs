@@ -1,20 +1,20 @@
-use chrono::Utc;
-use clap::{Parser, Subcommand};
-use rusqlite::Connection;
-use serde_json::json;
-use std::path::{Path, PathBuf};
-use tgmanager::{
+use bg_pr3a::{
     Result,
     core::{self, Config, report, scheduler},
     database as db,
     ipc::{Telegram, Worker},
     platform, ui,
 };
+use chrono::Utc;
+use clap::{Parser, Subcommand};
+use rusqlite::Connection;
+use serde_json::json;
+use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
 #[command(
     version,
-    about = "TELEGRAM / RS · Xuất bản và báo cáo cho các nhóm được phép"
+    about = "BG_PR3A · Xuất bản và báo cáo cho các nhóm được phép"
 )]
 struct Cli {
     #[arg(long, global = true)]
@@ -64,6 +64,13 @@ enum Action {
         day: Option<chrono::NaiveDate>,
         #[arg(long, default_value = "")]
         filter: String,
+    },
+    Backup {
+        destination: PathBuf,
+    },
+    Restore {
+        source: PathBuf,
+        destination: PathBuf,
     },
     Doctor,
     Daemon {
@@ -171,6 +178,13 @@ fn history(
 }
 fn run_cli() -> Result<()> {
     let cli = Cli::parse();
+    if let Some(Action::Restore {
+        source,
+        destination,
+    }) = &cli.command
+    {
+        return output(&json!({"data_dir":core::backup::restore(source,destination)?}));
+    }
     let root = if let Some(root) = cli.data_dir {
         root
     } else {
@@ -195,6 +209,10 @@ fn run_cli() -> Result<()> {
     }
     let cfg = Config::load(&root)?;
     match action {
+        Action::Backup { destination } => {
+            output(&json!({"backup":core::backup::backup(&root,&destination)?}))?
+        }
+        Action::Restore { .. } => unreachable!(),
         Action::Status => {
             let mut stmt =
                 db.prepare("SELECT id,state,control FROM runs ORDER BY id DESC LIMIT 20")?;
@@ -274,7 +292,7 @@ fn run_cli() -> Result<()> {
         Action::Doctor => {
             let worker = Worker::start(&root, &cfg).and_then(|mut w| w.call(json!({"op":"ping"})));
             output(
-                &json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"display":platform::display_server(),"database":"ok",
+                &json!({"app":"BG_PR3A","version":env!("CARGO_PKG_VERSION"),"commit":env!("BG_PR3A_BUILD_COMMIT"),"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"display":platform::display_server(),"database":"ok",
                 "desktop":platform::desktop_executable(Path::new(&cfg.telegram.profiles_directory),&cfg.telegram.executable),
                 "api_configured":cfg.telegram.api_configured(),
                 "worker":worker.as_ref().map_err(ToString::to_string)}),

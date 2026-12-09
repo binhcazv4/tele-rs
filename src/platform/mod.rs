@@ -1,3 +1,6 @@
+mod migrate;
+pub use migrate::{data_directory, gui_instance};
+
 use crate::Result;
 use std::{
     env,
@@ -6,7 +9,7 @@ use std::{
 };
 
 pub fn data_root() -> Result<PathBuf> {
-    if let Some(root) = env::var_os("TGMANAGER_DATA") {
+    if let Some(root) = env::var_os("BG_PR3A_DATA").or_else(|| env::var_os("TGMANAGER_DATA")) {
         return Ok(root.into());
     }
     #[cfg(windows)]
@@ -15,7 +18,7 @@ pub fn data_root() -> Result<PathBuf> {
     let base = env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")));
-    Ok(base.ok_or("Cần chỉ định --data-dir")?.join("telegram-rs"))
+    data_directory(&base.ok_or("Cần chỉ định --data-dir")?)
 }
 
 pub fn open(path: &Path) -> Result<()> {

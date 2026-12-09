@@ -1,6 +1,6 @@
 {
-  "spec_version": "1.2",
-  "project": "TELEGRAM / RS",
+  "spec_version": "2.0",
+  "project": "BG_PR3A",
   "language": "vi-VN",
   "agent_instruction": "Đọc toàn bộ đặc tả này, kiểm tra repository hiện tại và mã GTK cũ nếu có, lập kế hoạch ngắn rồi trực tiếp triển khai, chạy kiểm thử, sửa lỗi và thiết lập CI build Windows + Linux. Không chỉ trả về kế hoạch hay mockup. Ưu tiên tái sử dụng code, ít phụ thuộc, ít thao tác, không dùng AI runtime. Tự quyết định chi tiết nhỏ hợp lý và ghi lại các điểm chưa kiểm chứng trong README. Chỉ vận hành trên tài khoản do người dùng quản lý và nhóm đã cho phép đăng nội dung; không gửi thật trong CI hoặc kiểm thử mặc định.",
   "scope": {
@@ -57,16 +57,17 @@
   },
   "ui": {
     "theme": {
-      "background": "#0B1119",
-      "node_background": "#151D29",
-      "node_header": "#151D29",
-      "border": "#2D3A49",
+      "background": "#000000",
+      "node_background": "#141414",
+      "node_header": "#141414",
+      "border": "#303030",
       "accent": "#77DDB8",
       "text": "#EAEAEA",
       "muted_text": "#888888",
       "animations": false,
       "blur": false,
-      "compact": true
+      "compact": true,
+      "dot_color": "#252525"
     },
     "reference": "BOUGY / RS: canvas node nền đen chấm bi, đường nối Bézier, tiêu đề node ngắn, thông tin tiến độ. Không sao chép cột trái của ảnh tham khảo.",
     "layout": {
@@ -214,7 +215,7 @@
         },
         {
           "id": "log",
-          "title": "Log bài đã đăng",
+          "title": "Lịch sử",
           "summary": "Số bài đã xác nhận",
           "inspector": [
             "Lọc theo tiêu đề, nhóm hoặc ID",
@@ -598,7 +599,7 @@
   },
   "config_ui": "Nút Mở config sử dụng editor mặc định hoặc editor được cấu hình (ví dụ micro trên Linux khi có terminal launcher); nút reload; lỗi validation inline; không mở editor lúc chạy lịch. Node khai báo schema/field metadata dùng chung để sinh Inspector, default và validation khi hợp lý; không overengineer framework.",
   "cli": {
-    "binary": "tgmanager",
+    "binary": "bg_pr3a",
     "commands": [
       "status",
       "preview",
@@ -624,8 +625,8 @@
     ],
     "ci": "GitHub Actions matrix Windows và Linux runner native; checkout, cài dependencies được pin, Rust stable theo rust-toolchain nếu có, Python version được pin, fmt, clippy, unit/integration tests, release build --locked, đóng gói worker và runtime hoặc installer/bootstrap offline có tài liệu rõ ràng. Không dùng cross-compile giả lập để thay thế kiểm tra native.",
     "artifacts": [
-      "telegram-rs-windows-x64.zip (exe + worker/runtime cần thiết)",
-      "telegram-rs-linux-x64.tar.gz (binary + worker/runtime cần thiết)",
+      "BG_PR3A-windows-x64.zip (exe + worker/runtime cần thiết)",
+      "BG_PR3A-linux-x64.tar.gz (binary + worker/runtime cần thiết)",
       "SHA256SUMS",
       "README tiếng Việt",
       "config.example.toml"
@@ -696,5 +697,16 @@
     ],
     "recovery": "SQLite với khóa duy nhất theo đơn vị gửi; tách publish/capture/report. Đối soát marker trước khi thử lại kết quả chưa xác định. Chặn FloodWait và không đổi tài khoản.",
     "manual_from_log": "Cho phép xác nhận gửi tài khoản báo cáo từ các kết quả Telegram đã xác nhận, xem trước nơi gửi và nội dung văn bản, chống gửi trùng cho cùng lựa chọn và đích."
+  },
+  "release_v2": {
+    "session_schema": [
+      7,
+      8
+    ],
+    "telethon": "1.45.0",
+    "data_directory": "bg_pr3a",
+    "migrate_from": "telegram-rs",
+    "linux_binary": "bg_pr3a",
+    "windows_binary": "BG_PR3A.exe"
   }
 }

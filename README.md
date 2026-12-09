@@ -1,15 +1,28 @@
-# TELEGRAM / RS
+# BG_PR3A
 
 Ứng dụng Rust/egui quản lý lịch đăng nội dung được phép trong các nhóm Telegram. GUI và CLI dùng chung SQLite, cấu hình và worker Telethon. Workflow cố định đi từ tài khoản, nhóm và kho bài qua phân bổ, lịch, đăng bài, chụp ảnh và gửi báo cáo.
 
 ## Cài đặt
 
-1. Giải nén gói đúng hệ điều hành và giữ `tgmanager`, `worker/` và `runtime/` cạnh nhau. Gói có CPython 3.12.12 và các thư viện Python đã khóa phiên bản. Worker không cần kết nối PyPI khi chạy.
-2. Trên Windows, mở `tgmanager.exe`. Trên Linux, chạy `./tgmanager` trong phiên X11 hoặc Wayland có OpenGL hoặc EGL. Chương trình có thể cần thư viện Mesa, X11, Wayland và XKB của hệ thống. Chế độ X11 cần thêm `libxkbcommon-x11.so.0` (`libxkbcommon-x11-0` trên Ubuntu/Debian). Dùng `ldd ./tgmanager` và `./tgmanager doctor` để kiểm tra. Gói dựng trên Ubuntu 22.04, Ubuntu 24.04 và Debian 13 có yêu cầu glibc khác nhau.
+1. Giải nén gói đúng hệ điều hành và giữ `bg_pr3a`, `worker/` và `runtime/` cạnh nhau. Gói có CPython 3.12.12 và các thư viện Python đã khóa phiên bản. Worker không cần kết nối PyPI khi chạy.
+2. Trên Windows, mở `BG_PR3A.exe`. Trên Linux, chạy `./bg_pr3a` trong phiên X11 hoặc Wayland có OpenGL hoặc EGL. Chương trình có thể cần thư viện Mesa, X11, Wayland và XKB của hệ thống. Chế độ X11 cần thêm `libxkbcommon-x11.so.0` (`libxkbcommon-x11-0` trên Ubuntu/Debian). Dùng `ldd ./bg_pr3a` và `./bg_pr3a doctor` để kiểm tra. Gói dựng trên Ubuntu 22.04, Ubuntu 24.04 và Debian 13 có yêu cầu glibc khác nhau.
 3. Tạo API ID và API hash tại `my.telegram.org`. Vào **Cấu hình → API Telegram** để nhập API ID và API hash, rồi bấm **Lưu cấu hình API**. Bạn cũng có thể đặt `api_id` và `api_hash` trong mục `[telegram]` của `config.toml`. `TG_API_ID` và `TG_API_HASH` ghi đè từng giá trị trong tệp nếu được đặt. Giữ riêng `config.toml` nếu lưu hash trong đó. Cấu hình mẫu không có khóa thật.
-4. Chạy `tgmanager doctor` để thử import Telethon, mở SQLite, xem hệ điều hành và executable Desktop được phát hiện. Lệnh này không gọi Telegram, không tham gia nhóm và không gửi tin.
+4. Chạy `bg_pr3a doctor` để thử import Telethon, mở SQLite, xem hệ điều hành và executable Desktop được phát hiện. Lệnh này không gọi Telegram, không tham gia nhóm và không gửi tin.
 
-Dữ liệu mặc định nằm tại `%LOCALAPPDATA%\telegram-rs` trên Windows và `${XDG_DATA_HOME:-$HOME/.local/share}/telegram-rs` trên Linux. Dùng `--data-dir <đường-dẫn>` hoặc `TGMANAGER_DATA` cho bản portable. Khởi động đầu tiên sinh `config.toml`. Dùng **Mở config** và **Nạp config** để áp dụng một bản TOML hợp lệ. `config --defaults --confirm` khôi phục cấu hình mặc định.
+Dữ liệu mặc định nằm tại `%LOCALAPPDATA%\bg_pr3a` trên Windows và `${XDG_DATA_HOME:-$HOME/.local/share}/bg_pr3a` trên Linux. Dùng `--data-dir <đường-dẫn>` hoặc `BG_PR3A_DATA` cho bản portable. Khởi động đầu tiên sinh `config.toml`. Dùng **Mở config** và **Nạp config** để áp dụng một bản TOML hợp lệ. `config --defaults --confirm` khôi phục cấu hình mặc định.
+
+### Nâng cấp lên V2
+
+1. Thoát bản cũ và dừng daemon nếu đang chạy.
+2. Giải nén **BG_PR3A-linux-x64.tar.gz** hoặc **BG_PR3A-windows-x64.zip** sang thư mục mới rồi mở binary mới.
+3. Lần đầu dùng thư mục dữ liệu mặc định, BG_PR3A chuyển thư mục `telegram-rs` sang `bg_pr3a` và sửa đường dẫn nội bộ. Config, SQLite, bản thảo, lịch sử, ảnh, log và session được giữ. Nếu cả hai thư mục đã tồn tại, BG_PR3A dùng thư mục mới. Dùng `--data-dir` trỏ đến thư mục cũ để xem dữ liệu còn lại trước khi hợp nhất thủ công.
+4. Nếu dùng portable, mở với cùng `--data-dir` như trước. Đổi tên binary trong các shortcut hoặc script tự viết.
+
+Linux có `bg_pr3a.desktop` và `bg_pr3a.svg` đi kèm. Đưa `bg_pr3a` vào PATH và cài desktop entry cùng icon theo cách của môi trường Desktop. Tùy chọn **Cấu hình → Bật biểu tượng khay** mặc định tắt. Trên Linux, khay cần Desktop hỗ trợ StatusNotifierItem; bộ chọn tệp cần XDG Desktop Portal với backend FileChooser. Có thể nhập đường dẫn ngay trên Inspector.
+
+**Sao lưu nghiệp vụ** dùng `bg_pr3a backup THU_MUC_MOI` hoặc mục sao lưu trong menu Cấu hình. Bản sao bỏ API hash, session và trạng thái đăng nhập. Dùng `bg_pr3a restore THU_MUC_BACKUP THU_MUC_MOI` để phục hồi vào thư mục mới. Khi cần tiếp tục phiên Telegram, dùng cơ chế chuyển dữ liệu V2 hoặc dùng lại thư mục portable.
+
+**Chẩn đoán** dùng `bg_pr3a doctor` hoặc Ctrl+K → Chẩn đoán worker để xem CPython, Telethon, schema session SQLite, phiên bản ứng dụng và commit build. Gói dùng Telethon 1.45.0, mở session schema 7/8 trên bản sao do worker quản lý.
 
 ### Build từ mã nguồn
 
@@ -24,13 +37,13 @@ python -m unittest discover -s worker -p "test_*.py"
 cargo build --release --locked
 ```
 
-Chỉ định executable của virtualenv qua `TGMANAGER_PYTHON` nếu chạy từ môi trường khác. CI dùng runner Windows x64 và Linux x64 native. Linux ARM64 là job tùy chọn. Các job kiểm tra host triple, chạy fmt, Clippy, test, build, gọi `doctor` bằng runtime trong gói rồi tải gói cùng checksum. Xác minh trên Linux bằng `sha256sum -c SHA256SUMS` hoặc Windows bằng `Get-FileHash -Algorithm SHA256 .\telegram-rs-windows-x64.zip`.
+Chỉ định executable của virtualenv qua `BG_PR3A_PYTHON` nếu chạy từ môi trường khác. CI dùng runner Windows x64 và Linux x64 native. Linux ARM64 là job tùy chọn. Các job kiểm tra host triple, chạy fmt, Clippy, test, build, gọi `doctor` bằng runtime trong gói rồi tải gói cùng checksum. Xác minh trên Linux bằng `sha256sum -c SHA256SUMS` hoặc Windows bằng `Get-FileHash -Algorithm SHA256 .\bg_pr3a-windows-x64.zip`.
 
 ## Xuất bản
 
 1. Tại **Tài khoản**, nhập thư mục cha chứa mỗi profile trong một thư mục con riêng. Mỗi profile đăng bài cần một tệp Telethon `.session` đã xác thực. Chọn **Kiểm tra phiên** để xác nhận danh tính qua Telegram. Phiên gốc được đọc ở chế độ chỉ đọc khi tạo bản SQLite riêng cho worker. Tạo phiên Telethon thủ công bằng quy trình xác thực Telethon nếu profile chỉ có `tdata`. App không chuyển đổi `tdata` hay đọc `2FA.txt`.
 2. Chọn tài khoản. Dán các liên kết do bạn cung cấp vào toolbar. Đánh dấu quyền tham gia khi muốn worker tham gia bằng tài khoản đó. Chọn nhóm trong **Nhóm**, nhập bằng chứng và phạm vi, rồi xác nhận tài khoản đại diện xuất bản. Khả năng join hay gửi tin không tự tạo quyền đăng bài.
-3. Trong **Kho bài**, lưu bài mới hoặc import TXT, CSV với cột `title,content,preset`, hoặc JSON là mảng các đối tượng bài. TXT tạo một mục văn bản cho mỗi dòng có nội dung. Sửa preset ngay ở mục mở rộng. Thiết lập biến sử dụng JSON, ví dụ
+3. Trong **Kho bài**, lưu bài mới hoặc import TXT, CSV với cột `title,content,preset`, hoặc JSON là mảng các đối tượng bài. TXT tạo một mục văn bản cho mỗi dòng có nội dung. Sửa preset ngay ở mục mở rộng. Nhập biến trong bảng. JSON vẫn có trong mục Nâng cao, ví dụ
 
    ```json
    {
@@ -39,14 +52,14 @@ Chỉ định executable của virtualenv qua `TGMANAGER_PYTHON` nếu chạy t�
    }
    ```
 
-   Biến tích hợp gồm `{{title}}` và `{{content}}`. Media là các đường dẫn tuyệt đối, mỗi dòng một tệp. App kiểm tra lại fingerprint của media trước khi gửi.
+   Biến tích hợp gồm `{{title}}` và `{{content}}`. Chọn media qua trình chọn tệp, kéo thả hoặc dán ảnh từ clipboard. App kiểm tra lại fingerprint của media trước khi gửi.
 4. Chọn số đích và cách phân bổ. Bấm **Xem trước**, mở từng mục để xem danh tính, đích, preset, văn bản, URL và tệp media. Đánh dấu duyệt, bấm **Duyệt lượt**, rồi **Chạy**. Có thể tạm dừng, tiếp tục hoặc dừng các tác vụ chưa đến bước gửi.
 5. Nếu Telegram báo FloodWait, công cụ ghi thời điểm hết hạn chờ và không đổi tài khoản. Trạng thái `uncertain` cho biết có thể Telegram đã nhận yêu cầu; công cụ giữ nguyên hàng đợi và không tự gửi lại. Đối chiếu với Telegram trước khi quyết định nghiệp vụ tiếp theo. Bài đã dùng hoặc đang giữ để đối soát không quay lại kho chưa dùng.
-6. Node **Lịch chạy** lưu lịch theo múi giờ IANA, một lần, hằng ngày hoặc theo thứ ISO, với nhiều khung giờ. Chọn **Lưu và duyệt lịch** để chốt nhóm có quyền, cấu hình phân bổ và nguyên tắc mở vòng mới. Khi bị thu hồi quyền, cấu hình khác phạm vi duyệt hoặc hết bài, lịch tạm dừng. GUI kiểm tra lịch khi mở. Bật `worker.background_enabled` và chạy `tgmanager daemon` nếu muốn chạy nền riêng. Tùy chọn **Chạy bù** chọn khung gần nhất.
+6. Node **Lịch chạy** lưu lịch theo múi giờ IANA, một lần, hằng ngày hoặc theo thứ ISO, với nhiều khung giờ. Chọn **Lưu và duyệt lịch** để chốt nhóm có quyền, cấu hình phân bổ và nguyên tắc mở vòng mới. Khi bị thu hồi quyền, cấu hình khác phạm vi duyệt hoặc hết bài, lịch tạm dừng. GUI kiểm tra lịch khi mở. Bật `worker.background_enabled` và chạy `bg_pr3a daemon` nếu muốn chạy nền riêng. Tùy chọn **Chạy bù** chọn khung gần nhất.
 
 Các node chính nằm trên hàng ngang Nhóm → Phân bổ → Đăng bài → Chụp ảnh → Gửi báo cáo. Tài khoản, Kho bài, Lịch chạy và Log nằm ở các nhánh. Bấm nút trên node để thao tác nhanh. Inspector bên phải mở rộng được bằng cách kéo mép trái. Bấm **Xếp lại** để về bố cục mặc định.
 
-Canvas hỗ trợ Space+kéo để pan, Ctrl+cuộn để zoom, kéo tiêu đề node, F để fit, Esc bỏ chọn, Ctrl+Z hoàn tác layout, Ctrl+P mở xem trước, Ctrl+L mở node Log và Ctrl+, mở config.
+Canvas hỗ trợ Space+kéo để pan, Ctrl+cuộn để zoom, kéo tiêu đề node, F để fit, Esc bỏ chọn, Ctrl+Z hoàn tác layout, Ctrl+P mở xem trước, Ctrl+L mở Lịch sử, Ctrl+K mở bảng lệnh và Ctrl+Y làm lại bố cục và Ctrl+, mở config.
 
 ## Bằng chứng và báo cáo
 
@@ -62,7 +75,7 @@ Node **Gửi báo cáo** mặc định tắt.
 
 ### Báo cáo từ bài đã đăng
 
-Mở node **Log bài đã đăng**, lọc hoặc tick từng bài Telegram đã xác nhận, rồi bấm **Xem trước báo cáo đã chọn**. Inspector hiện nhóm nhận và nội dung gồm tiêu đề, nhóm, thời điểm và liên kết nếu có. Bấm **Gửi báo cáo đã xem** để gửi bằng tài khoản báo cáo. Báo cáo lựa chọn là văn bản và có thể chia thành nhiều tin nhắn. Khi cùng lựa chọn đã gửi, thao tác lại không nhân đôi. Lỗi hoặc kết quả chưa xác định được xử lý tại **Gửi báo cáo**.
+Mở node **Lịch sử**, lọc hoặc tick từng bài Telegram đã xác nhận, rồi bấm **Xem trước báo cáo đã chọn**. Inspector hiện nhóm nhận và nội dung gồm tiêu đề, nhóm, thời điểm và liên kết nếu có. Bấm **Gửi báo cáo đã xem** để gửi bằng tài khoản báo cáo. Báo cáo lựa chọn là văn bản và có thể chia thành nhiều tin nhắn. Khi cùng lựa chọn đã gửi, thao tác lại không nhân đôi. Lỗi hoặc kết quả chưa xác định được xử lý tại **Gửi báo cáo**.
 
 ## CLI
 
@@ -87,5 +100,5 @@ Mở node **Log bài đã đăng**, lọc hoặc tick từng bài Telegram đã 
 
 - Test mặc định sử dụng SQLite tạm và mock Telegram. Chưa thử tài khoản Telegram thật, đăng nhập QR/2FA qua mạng, join nhóm, quyền Telegram ngoài thực tế, gửi media/album, URL bài riêng tư hay FloodWait thật.
 - Chưa có adapter tự định tuyến và xác minh profile Telegram Desktop hoặc tự chụp trên Win32, X11 và Wayland/Umbriel. Chế độ Desktop hiện dùng ảnh gắn thủ công và biên nhận có nhãn. Ảnh tổng hợp là montage từ ảnh đã lưu.
-- Hạn chế hiện tại gồm chưa có tray, webhook, OS credential store, thành phần sao lưu/khôi phục riêng, giới hạn nội dung tự động theo từng nhóm, và thao tác xác nhận kết quả đăng chưa xác định ngay trong GUI. Chính sách hạn mức, quyền, intent trước gửi và chống tự gửi lại đã có trong lõi.
+- Hạn chế hiện tại gồm chưa có webhook, OS credential store, giới hạn nội dung tự động theo từng nhóm, và thao tác xác nhận kết quả đăng chưa xác định ngay trong GUI. Chính sách hạn mức, quyền, intent trước gửi và chống tự gửi lại đã có trong lõi.
 - Kiểm tra kết quả thực tế của từng target trong báo cáo bàn giao hoặc tab Actions. Gói Linux tạo trong Codex Cloud có thể yêu cầu glibc mới hơn gói từ runner Ubuntu 22.04.

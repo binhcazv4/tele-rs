@@ -1,6 +1,8 @@
 """Build relocatable native archives with verified standalone CPython."""
 import argparse
 import hashlib
+import os
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -42,9 +44,9 @@ def main():
     target, digest = CPYTHON[args.platform]
     args.output.mkdir(parents=True, exist_ok=True)
     windows = args.platform.startswith("windows")
-    exe = "tgmanager.exe" if windows else "tgmanager"
-    name = f"telegram-rs-{args.platform}"
-    with TemporaryDirectory(prefix="tgrs-package-") as folder:
+    exe = "BG_PR3A.exe" if windows else "bg_pr3a"
+    name = f"BG_PR3A-{args.platform}"
+    with TemporaryDirectory(prefix="bg-pr3a-package-") as folder:
         work = Path(folder)
         archive = args.python_archive or work / "python.tar.gz"
         if not archive.is_file():
@@ -64,6 +66,8 @@ def main():
         for source, target_name in (
             (args.binary, exe),
             (ROOT / "README.md", "README.md"),
+            (ROOT / "CHANGELOG.md", "CHANGELOG.md"),
+            (ROOT / "assets/bg_pr3a.svg", "bg_pr3a.svg"),
             (ROOT / "spec.json", "spec.json"),
             (ROOT / "config/config.example.toml", "config.example.toml"),
             (ROOT / "assets/DejaVu-LICENSE.txt", "DejaVu-LICENSE.txt"),
@@ -71,13 +75,22 @@ def main():
             (ROOT / "worker/requirements.lock", "worker/requirements.lock"),
         ):
             shutil.copy2(source, bundle / target_name)
+        if not windows:
+            shutil.copy2(ROOT / "assets/bg_pr3a.desktop", bundle / "bg_pr3a.desktop")
         command = [sys.executable, "-m", "pip", "install", "--no-build-isolation", "--no-compile",
                    "--no-deps", "--require-hashes", "--target", str(worker / "vendor"),
                    "-r", str(ROOT / "worker/requirements.lock")]
         if args.wheelhouse:
             command.extend(["--no-index", "--find-links", str(args.wheelhouse)])
         subprocess.run(command, check=True)
-        subprocess.run([str(bundle / exe), "--data-dir", str(work / "smoke-db"), "doctor"], check=True, cwd=work)
+        check_env = {key: value for key, value in os.environ.items()
+                     if key not in {"BG_PR3A_PYTHON", "BG_PR3A_WORKER", "TGMANAGER_PYTHON", "TGMANAGER_WORKER"}}
+        check = subprocess.run([str(bundle / exe), "--data-dir", str(work / "smoke-db"), "doctor"],
+                               check=True, cwd=work, env=check_env, capture_output=True, text=True, encoding="utf-8")
+        runtime = json.loads(check.stdout)["worker"]["Ok"]
+        assert runtime["python"] == "3.12.12" and runtime["version"] == "1.45.0"
+        assert runtime["vendor"] and runtime["session_schema"] == 8
+        print(f"{name}: CPython {runtime['python']}, Telethon {runtime['version']}, schema {runtime['session_schema']}")
         extension = "zip" if windows else "gztar"
         output = Path(shutil.make_archive(str(args.output / name), extension, work, name))
         (args.output / f"{name}.sha256").write_text(f"{sha256(output)}  {output.name}\n", encoding="ascii")

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=BG_PR3A
+Comment=Quản lý xuất bản và báo cáo Telegram
+Exec=bg_pr3a
+Icon=bg_pr3a
+Terminal=false
+Categories=Network;Utility;
+StartupWMClass=bg_pr3a

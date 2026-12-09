@@ -7,6 +7,8 @@ use std::{collections::BTreeMap, path::Path};
 pub struct PostData {
     pub title: String,
     pub content: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub formatting: bool,
     pub preset: String,
     pub variables: BTreeMap<String, Variable>,
     pub media: Vec<String>,
@@ -32,6 +34,51 @@ fn escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
+fn https_url(url: &str) -> Option<url::Url> {
+    let parsed = url::Url::parse(url).ok()?;
+    (matches!(parsed.scheme(), "http" | "https")
+        && parsed.host().is_some()
+        && parsed.username().is_empty()
+        && parsed.password().is_none())
+    .then_some(parsed)
+}
+
+fn format_content(mut input: &str, out: &mut Rendered) -> Result<()> {
+    const MARKERS: [(&str, &str); 4] = [("**", "b"), ("__", "u"), ("~~", "s"), ("*", "i")];
+    while !input.is_empty() {
+        if let Some(rest) = input.strip_prefix('[')
+            && let Some((label, tail)) = rest.split_once("](")
+            && !label.contains(['\n', '[', ']'])
+            && let Some((url, rest)) = tail.split_once(')')
+        {
+            let url = https_url(url).ok_or("Liên kết nội dung không hợp lệ")?;
+            out.text.push_str(label);
+            out.html.push_str(&format!(
+                "<a href=\"{}\">{}</a>",
+                escape(url.as_str()),
+                escape(label)
+            ));
+            out.links.push((label.into(), url.into()));
+            input = rest;
+        } else if let Some((tag, value, rest)) = MARKERS.iter().find_map(|(marker, tag)| {
+            let (value, rest) = input.strip_prefix(marker)?.split_once(marker)?;
+            (!value.is_empty()).then_some((*tag, value, rest))
+        }) {
+            out.text.push_str(value);
+            out.html
+                .push_str(&format!("<{tag}>{}</{tag}>", escape(value)));
+            input = rest;
+        } else {
+            let n = input.chars().next().unwrap().len_utf8();
+            let (literal, rest) = input.split_at(n);
+            out.text.push_str(literal);
+            out.html.push_str(&escape(literal));
+            input = rest;
+        }
+    }
+    Ok(())
+}
+
 pub fn render(template: &str, post: &PostData) -> Result<Rendered> {
     let mut out = Rendered {
         text: String::new(),
@@ -46,15 +93,9 @@ pub fn render(template: &str, post: &PostData) -> Result<Rendered> {
         let (key, remaining) = tail.split_once("}}").ok_or("Thiếu dấu đóng biến")?;
         match post.variables.get(key.trim()) {
             Some(Variable::Link { label, url }) => {
-                let parsed = url::Url::parse(url).map_err(|_| "URL biến không hợp lệ")?;
-                if !matches!(parsed.scheme(), "http" | "https")
-                    || parsed.host().is_none()
-                    || !parsed.username().is_empty()
-                    || parsed.password().is_some()
-                    || label.trim().is_empty()
-                {
-                    return Err("URL hoặc nhãn biến không hợp lệ".into());
-                }
+                let parsed = https_url(url)
+                    .filter(|_| !label.trim().is_empty())
+                    .ok_or("URL hoặc nhãn biến không hợp lệ")?;
                 out.text.push_str(label);
                 out.html.push_str(&format!(
                     "<a href=\"{}\">{}</a>",
@@ -64,6 +105,11 @@ pub fn render(template: &str, post: &PostData) -> Result<Rendered> {
                 out.links.push((label.clone(), parsed.into()));
             }
             variable => {
+                if variable.is_none() && key.trim() == "content" && post.formatting {
+                    format_content(&post.content, &mut out)?;
+                    rest = remaining;
+                    continue;
+                }
                 let value = match variable {
                     Some(Variable::Text(x)) => x.as_str(),
                     None if key.trim() == "title" => &post.title,

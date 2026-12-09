@@ -478,7 +478,7 @@ pub fn test(
         None,
         &key,
         config,
-        vec!["Tin nhắn kiểm tra báo cáo TELEGRAM / RS".into()],
+        vec!["Tin nhắn kiểm tra báo cáo BG_PR3A".into()],
         vec![],
     )?;
     let id = db.last_insert_rowid();
@@ -678,9 +678,11 @@ fn prepare(root: &Path, db: &mut Connection, config: &Config, batch: Batch<'_>) 
             .chunks(config.capture.windows_per_batch)
             .enumerate()
         {
-            let path =
-                root.join("reports")
-                    .join(format!("{}-{}.png", batch.key.replace(':', "-"), i));
+            let path = root.join(&config.report.output_directory).join(format!(
+                "{}-{}.png",
+                batch.key.replace(':', "-"),
+                i
+            ));
             if !path.exists() {
                 core::montage(
                     &chunk.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>(),

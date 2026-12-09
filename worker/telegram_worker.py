@@ -1,17 +1,67 @@
 """JSON Lines bridge. Telegram exceptions are converted to stable codes."""
 import asyncio
+from contextlib import closing
 import hashlib
 import json
 import logging
 import os
+import re
 from pathlib import Path
 import sqlite3
 import sys
 
-logging.disable(logging.CRITICAL)
+LOGGER = logging.getLogger("bg_pr3a.worker")
+LOGGER.addHandler(logging.NullHandler())
+TELETHON_VERSION = "1.45.0"
+
+
+class WorkerError(Exception):
+    def __init__(self, code):
+        self.code = code
+        super().__init__(code)
+
+
+def credentials():
+    api_id = os.environ.get("TG_API_ID", "")
+    api_hash = os.environ.get("TG_API_HASH", "")
+    if not re.fullmatch(r"[0-9]{1,10}", api_id) or not 0 < int(api_id) < 2**31:
+        raise WorkerError("api_id")
+    if not re.fullmatch(r"[0-9a-fA-F]{32}", api_hash):
+        raise WorkerError("api_hash")
+    return int(api_id), api_hash
+
+
+def dependencies():
+    import telethon
+    from telethon.sessions.sqlite import CURRENT_VERSION
+    if telethon.__version__ != TELETHON_VERSION:
+        raise WorkerError("telethon_version")
+    if VENDOR.is_dir() and not Path(telethon.__file__).resolve().is_relative_to(VENDOR.resolve()):
+        raise WorkerError("vendor")
+    return {"version": telethon.__version__, "python": sys.version.split()[0], **{"session_schema": CURRENT_VERSION, "sqlite": sqlite3.sqlite_version, "vendor": VENDOR.is_dir()}}
+
 VENDOR = Path(__file__).resolve().parent / "vendor"
 if VENDOR.is_dir():
     sys.path.insert(0, str(VENDOR))
+
+
+def latest_release():
+    from urllib.error import HTTPError
+    from urllib.request import Request, urlopen
+
+    request = Request("https://api.github.com/repos/binhcazv4/tele-rs/releases/latest",
+                      headers={"Accept": "application/vnd.github+json", "User-Agent": "BG_PR3A"})
+    try:
+        with urlopen(request, timeout=12) as response:
+            result = json.loads(response.read(1024 * 1024))
+    except HTTPError as error:
+        if error.code == 404:
+            return {"version": ""}
+        raise WorkerError("update_unavailable") from error
+    tag = result.get("tag_name")
+    if not isinstance(tag, str) or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+        raise WorkerError("update_unavailable")
+    return {"version":tag}
 
 
 def clone_session(source, dest):
@@ -19,15 +69,19 @@ def clone_session(source, dest):
         return
     source = Path(source)
     if not source.is_file():
-        raise ValueError()
+        raise WorkerError("session_missing")
     tmp = dest.with_suffix(".tmp")
     try:
-        with sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True) as src:
+        with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as src:
             required = {"version", "sessions", "entities", "sent_files", "update_state"}
             tables = {row[0] for row in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            if not required <= tables or src.execute("SELECT count(*) FROM sessions WHERE length(auth_key)=256").fetchone()[0] != 1:
-                raise ValueError()
-            from contextlib import closing
+            if not required <= tables:
+                raise WorkerError("session_invalid")
+            row = src.execute("SELECT version FROM version").fetchone()
+            if row is None or row[0] not in (7, 8):
+                raise WorkerError("session_schema")
+            if src.execute("SELECT count(*) FROM sessions WHERE length(auth_key)=256").fetchone()[0] != 1:
+                raise WorkerError("session_unauthorized")
             with closing(sqlite3.connect(tmp)) as target:
                 src.backup(target)
         tmp.replace(dest)
@@ -45,6 +99,8 @@ class Service:
         self.session_dir.mkdir(mode=0o700, exist_ok=True)
 
     async def client(self, source=None, report=False):
+        dependencies()
+        api_id, api_hash = credentials()
         from telethon import TelegramClient
         if report:
             name = "report"
@@ -54,7 +110,7 @@ class Service:
         if name not in self.clients:
             if source:
                 clone_session(source, file)
-            client = TelegramClient(str(file), int(os.environ["TG_API_ID"]), os.environ["TG_API_HASH"],
+            client = TelegramClient(str(file), api_id, api_hash,
                                     timeout=12, connection_retries=1, request_retries=0,
                                     auto_reconnect=False, flood_sleep_threshold=0)
             self.clients[name] = client
@@ -154,11 +210,12 @@ class Service:
         return result
 
     async def dispatch(self, req):
-        from telethon import utils
         op = req["op"]
         if op == "ping":
-            import telethon
-            return {"version": telethon.__version__}
+            return dependencies()
+        if op == "latest_release":
+            return await asyncio.to_thread(latest_release)
+        from telethon import utils
         report = op.startswith("report_")
         client = await self.client(req.get("source"), report)
         if op in ("report_login", "report_status"):
@@ -236,10 +293,13 @@ async def main():
             response = {"request_id": request_id, "ok": True, "data": result}
         except Exception as exc:
             name = type(exc).__name__
-            code = {"FloodWaitError": "flood_wait", "SlowModeWaitError": "flood_wait",
+            code = exc.code if isinstance(exc, WorkerError) else {"FloodWaitError": "flood_wait", "SlowModeWaitError": "flood_wait",
                     "InviteRequestSentError": "pending", "PasswordHashInvalidError": "invalid_password",
                     "ChatWriteForbiddenError": "restricted", "UserBannedInChannelError": "restricted",
-                    "PermissionError": "restricted", "ValueError": "invalid", "ModuleNotFoundError": "dependency"}.get(name, "unknown")
+                    "PermissionError": "restricted", "ValueError": "invalid", "ModuleNotFoundError": "dependency",
+                    "DatabaseError": "session_invalid", "OperationalError": "sqlite",
+                    "TimeoutError": "timeout", "ConnectionError": "connection"}.get(name, "worker_error")
+            LOGGER.warning("Yêu cầu lỗi (%s)", code)
             response = {"request_id": request_id, "ok": False, "code": code}
             if code == "flood_wait":
                 response["seconds"] = int(exc.seconds)
@@ -255,4 +315,5 @@ if __name__ == "__main__":
     try:
         asyncio.run(main())
     except Exception:
+        LOGGER.error("Worker dừng đột ngột")
         sys.exit(1)

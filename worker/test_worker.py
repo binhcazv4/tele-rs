@@ -78,19 +78,38 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.send_file.call_args.kwargs["caption"], ["a", "b"])
 
     def test_sqlite_clone_does_not_modify_original(self):
-        source = Path(self.directory.name) / "source.session"
-        destination = Path(self.directory.name) / "saved.session"
-        conn = sqlite3.connect(source)
-        conn.executescript("""
-            CREATE TABLE version (v);
-            CREATE TABLE sessions (auth_key);
-            CREATE TABLE entities (id);
-            CREATE TABLE sent_files (id);
-            CREATE TABLE update_state (id);
-            INSERT INTO sessions VALUES (zeroblob(256));
-        """)
-        conn.close()
-        before = source.read_bytes()
-        worker.clone_session(source, destination)
-        self.assertTrue(destination.exists())
-        self.assertEqual(before, source.read_bytes())
+        from telethon.sessions import SQLiteSession
+        from contextlib import closing
+        for version in (7, 8):
+            with self.subTest(version=version):
+                source = Path(self.directory.name) / f"source-{version}.session"
+                destination = Path(self.directory.name) / f"saved-{version}.session"
+                with closing(sqlite3.connect(source)) as conn:
+                    conn.executescript(f"""
+                        CREATE TABLE version (version integer primary key);
+                        INSERT INTO version VALUES ({version});
+                        CREATE TABLE sessions (dc_id integer primary key, server_address text,
+                            port integer, auth_key blob, takeout_id integer);
+                        CREATE TABLE entities (id integer);
+                        CREATE TABLE sent_files (id integer);
+                        CREATE TABLE update_state (id integer);
+                        INSERT INTO sessions VALUES (2,'127.0.0.1',443,randomblob(256),NULL);
+                    """)
+                    if version == 8:
+                        conn.execute("ALTER TABLE sessions ADD COLUMN tmp_auth_key blob")
+                    key = conn.execute("SELECT auth_key FROM sessions").fetchone()[0]
+                    conn.commit()
+                before = source.read_bytes()
+                worker.clone_session(source, destination)
+                with closing(SQLiteSession(str(destination))) as session:
+                    self.assertEqual(session.auth_key.key, key)
+                self.assertEqual(before, source.read_bytes())
+                self.assertEqual(worker.dependencies()["session_schema"], 8)
+
+    def test_credentials_are_validated(self):
+        with patch.dict(os.environ, TG_API_ID="0", TG_API_HASH=""):
+            with self.assertRaisesRegex(worker.WorkerError, "^api_id$"):
+                worker.credentials()
+        with patch.dict(os.environ, TG_API_ID="123", TG_API_HASH="bad"):
+            with self.assertRaisesRegex(worker.WorkerError, "^api_hash$"):
+                worker.credentials()

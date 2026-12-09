@@ -55,11 +55,11 @@ impl Telegram {
     pub fn credentials(&self) -> (String, String) {
         let id = env::var("TG_API_ID")
             .ok()
-            .filter(|value| !value.is_empty())
+            .filter(|value| value.parse::<i32>().is_ok_and(|id| id > 0))
             .unwrap_or_else(|| self.api_id.to_string());
         let hash = env::var("TG_API_HASH")
             .ok()
-            .filter(|value| !value.is_empty())
+            .filter(|value| Self::valid_api_hash(value))
             .unwrap_or_else(|| self.api_hash.clone());
         (id, hash)
     }
@@ -122,6 +122,8 @@ pub enum CaptureMode {
 #[serde(deny_unknown_fields)]
 pub struct Ui {
     pub inspector_width: f32,
+    #[serde(default)]
+    pub tray_enabled: bool,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -162,6 +164,7 @@ impl Config {
             || self.schedule.times.is_empty()
             || self.schedule.times.len() > 48
             || self.capture.output_directory.trim().is_empty()
+            || self.report.output_directory.trim().is_empty()
             || self.posts.default_preset.trim().is_empty()
             || !matches!(
                 self.logging.level.as_str(),
@@ -223,6 +226,8 @@ pub struct Report {
     pub images: ReportImages,
     pub summary: bool,
     pub as_file: bool,
+    #[serde(default = "report_dir")]
+    pub output_directory: String,
     pub daily_time: NaiveTime,
     pub template: String,
 }
@@ -251,4 +256,8 @@ impl Default for Report {
             .expect("config mẫu có section báo cáo")
             .report
     }
+}
+
+fn report_dir() -> String {
+    "reports".into()
 }

@@ -1,13 +1,13 @@
-use chrono::{TimeZone, Utc};
-use rusqlite::params;
-use serde_json::{Value, json};
-use std::{fs, path::Path};
-use tgmanager::{
+use bg_pr3a::{
     Result,
     core::{self, Config, PostData, Variable, report, scheduler},
     database as db,
     ipc::{Rejection, Telegram},
 };
+use chrono::{TimeZone, Utc};
+use rusqlite::params;
+use serde_json::{Value, json};
+use std::{fs, path::Path};
 
 #[derive(Default)]
 struct Mock {
@@ -372,5 +372,100 @@ fn telegram_hash_round_trips_in_config_but_is_redacted_in_output() -> Result<()>
     config.telegram.api_hash = "broken".into();
     assert!(config.save(root.path()).is_err());
     assert_eq!(Config::load(root.path())?.telegram.api_hash, hash);
+    Ok(())
+}
+
+#[test]
+fn rebrand_moves_default_data_and_rebases_profile_cache_and_media() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let base = fs::canonicalize(dir.path())?;
+    let old = base.join("telegram-rs");
+    let mut database = fixture(&old)?;
+    let source = old.join("profiles/old.session");
+    let mut config = Config::load(&old)?;
+    config.telegram.profiles_directory = old.join("profiles").to_string_lossy().into();
+    config.telegram.api_hash = "0123456789abcdef".repeat(2);
+    config.save(&old)?;
+    fs::create_dir_all(old.join("sessions"))?;
+    let source = source.to_string_lossy().into_owned();
+    database.execute(
+        "UPDATE accounts SET source=?1,avatar=?2",
+        params![source, old.join("avatar.png").to_string_lossy()],
+    )?;
+    let managed = |source: &str| {
+        use sha2::{Digest, Sha256};
+        format!("publisher-{:x}.session", Sha256::digest(source.as_bytes()))
+    };
+    fs::write(
+        old.join("sessions").join(managed(&source)),
+        b"publisher-session",
+    )?;
+    fs::write(old.join("sessions/report.session"), b"report-session")?;
+    fs::write(old.join("layout.json"), b"old-layout")?;
+    fs::write(old.join("avatar.png"), b"avatar")?;
+    fs::create_dir_all(old.join("logs"))?;
+    fs::write(old.join("logs/2026-12-09.log"), b"log")?;
+    db::save_post(
+        &mut database,
+        None,
+        &PostData {
+            title: "Preserved".into(),
+            preset: "plain".into(),
+            media: vec![old.join("avatar.png").to_string_lossy().into()],
+            ..Default::default()
+        },
+    )?;
+    drop(database);
+
+    let new = bg_pr3a::platform::data_directory(&base)?;
+    assert_eq!(new, base.join("bg_pr3a"));
+    assert!(!old.exists());
+    assert_eq!(
+        fs::read(new.join("sessions/report.session"))?,
+        b"report-session"
+    );
+    assert_eq!(fs::read(new.join("logs/2026-12-09.log"))?, b"log");
+    assert_eq!(fs::read(new.join("layout.json"))?, b"old-layout");
+    assert_eq!(
+        Config::load(&new)?.telegram.api_hash,
+        config.telegram.api_hash
+    );
+    let db = db::connect(&new)?;
+    let account = db::accounts(&db)?.remove(0);
+    assert!(Path::new(&account.avatar).is_file());
+    assert!(account.source.contains("bg_pr3a"));
+    assert_eq!(
+        fs::read(new.join("sessions").join(managed(&account.source)))?,
+        b"publisher-session"
+    );
+    assert!(
+        db::posts(&db)?
+            .iter()
+            .any(|(_, post, _)| post.media.iter().any(|path| Path::new(path).is_file()))
+    );
+    assert_eq!(bg_pr3a::platform::data_directory(&base)?, new);
+    Ok(())
+}
+
+#[test]
+fn backup_and_restore_exclude_credentials_and_preserve_posts() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("app");
+    let db = fixture(&root)?;
+    let mut cfg = Config::load(&root)?;
+    cfg.telegram.api_hash = "0123456789abcdef".repeat(2);
+    cfg.save(&root)?;
+    fs::create_dir_all(root.join("sessions"))?;
+    fs::write(root.join("sessions/report.session"), b"test-session")?;
+    let dest = dir.path().join("backup");
+    drop(db);
+    core::backup::backup(&root, &dest)?;
+    assert!(!dest.join("sessions").exists());
+    assert!(Config::load(&dest)?.telegram.api_hash.is_empty());
+    let restored = dir.path().join("restored");
+    core::backup::restore(&dest, &restored)?;
+    assert_eq!(db::posts(&db::connect(&restored)?)?.len(), 1);
+    assert!(core::backup::restore(&dest, &restored).is_err());
+    assert!(root.join("sessions/report.session").is_file());
     Ok(())
 }

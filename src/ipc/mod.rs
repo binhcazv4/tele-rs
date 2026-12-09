@@ -25,7 +25,26 @@ pub struct Rejection {
 }
 impl std::fmt::Display for Rejection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Telegram: {}", self.code)?;
+        let description = match self.code.as_str() {
+            "api_id" => "API ID thiếu hoặc không hợp lệ",
+            "api_hash" => "API hash cần 32 ký tự hệ 16",
+            "session_missing" => "Không tìm thấy tệp session",
+            "session_invalid" => "Tệp session không phải SQLite Telethon hợp lệ",
+            "session_schema" => "Session cần schema Telethon 7 hoặc 8",
+            "session_unauthorized" => "Session chưa có khóa xác thực",
+            "telethon_version" => "Worker cần Telethon 1.45.0",
+            "vendor" => "Worker không nạp Telethon từ thư mục vendor",
+            "dependency" => "Worker thiếu thư viện Python",
+            "sqlite" => "Worker không mở được SQLite",
+            "timeout" => "Worker vượt quá thời gian chờ",
+            "connection" => "Worker không kết nối được Telegram",
+            "update_unavailable" => "Hiện không lấy được bản phát hành GitHub",
+            "worker_error" => "Worker gặp lỗi ngoài dự kiến",
+            "restricted" => "Telegram từ chối quyền truy cập hoặc xuất bản",
+            "invalid" => "Telegram không chấp nhận giá trị yêu cầu",
+            _ => self.code.as_str(),
+        };
+        write!(f, "{description}")?;
         if let Some(seconds) = self.seconds {
             write!(f, " ({seconds} giây)")?;
         }
@@ -44,7 +63,8 @@ fn installed(relative: &str) -> Option<PathBuf> {
 
 impl Worker {
     pub fn start(root: &Path, config: &Config) -> Result<Self> {
-        let script = env::var_os("TGMANAGER_WORKER")
+        let script = env::var_os("BG_PR3A_WORKER")
+            .or_else(|| env::var_os("TGMANAGER_WORKER"))
             .map(PathBuf::from)
             .or_else(|| installed("worker/telegram_worker.py"))
             .unwrap_or_else(|| PathBuf::from("worker/telegram_worker.py"));
@@ -53,7 +73,8 @@ impl Worker {
         } else {
             "runtime/bin/python3"
         };
-        let python = env::var_os("TGMANAGER_PYTHON")
+        let python = env::var_os("BG_PR3A_PYTHON")
+            .or_else(|| env::var_os("TGMANAGER_PYTHON"))
             .map(PathBuf::from)
             .or_else(|| installed(packaged))
             .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "python" } else { "python3" }));
@@ -92,7 +113,11 @@ impl Telegram for Worker {
         self.input.flush()?;
         let mut response = String::new();
         if self.output.read_line(&mut response)? == 0 {
-            return Err("Worker đã ngắt kết nối".into());
+            let status = self.child.try_wait()?.map_or_else(
+                || "Worker đã đóng kênh IPC".to_owned(),
+                |status| format!("Worker đã thoát ({status})"),
+            );
+            return Err(status.into());
         }
         let value: Value =
             serde_json::from_str(&response).map_err(|_| "Phản hồi IPC không hợp lệ")?;

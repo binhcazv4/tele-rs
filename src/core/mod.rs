@@ -1,3 +1,4 @@
+pub mod backup;
 mod capture;
 mod config;
 mod content;

@@ -16,6 +16,9 @@ use std::{
 
 pub enum Task {
     Verify(PathBuf),
+    Diagnose,
+    Updates,
+    Backup(PathBuf),
     Import {
         input: String,
         account: Option<i64>,
@@ -33,6 +36,7 @@ pub enum Task {
 pub enum Reply {
     Message(String),
     Qr(Value),
+    Diagnostics(Value),
 }
 
 pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<Reply>) {
@@ -64,6 +68,15 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                 Err(RecvTimeoutError::Timeout) => None,
             };
             let result = (|| -> Result<Option<Reply>> {
+                if let Some(Task::Backup(folder)) = &task {
+                    let path =
+                        folder.join(format!("BG_PR3A-{}", Utc::now().format("%Y%m%d-%H%M%S")));
+                    core::backup::backup(&root, &path)?;
+                    return Ok(Some(Reply::Message(format!(
+                        "Đã sao lưu vào {}",
+                        path.display()
+                    ))));
+                }
                 let config = Config::load(&root)?;
                 if task.is_none()
                     && qr_lock.is_none()
@@ -167,6 +180,28 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                     Some(Task::SelectedReport(report)) => {
                         let count = report::send_selected(&root, &mut db, &config, worker, report)?;
                         format!("Đã xác nhận {count} tin báo cáo")
+                    }
+                    Some(Task::Backup(_)) => unreachable!(),
+                    Some(Task::Updates) => {
+                        let current = env!("CARGO_PKG_VERSION");
+                        let result = worker.call(json!({"op":"latest_release"}))?;
+                        let latest = result["version"].as_str().unwrap_or_default();
+                        let parse = |text: &str| {
+                            text.trim_start_matches('v')
+                                .split('.')
+                                .filter_map(|p| p.parse::<u64>().ok())
+                                .collect::<Vec<_>>()
+                        };
+                        if latest.is_empty() {
+                            format!("Chưa có bản phát hành để so sánh · hiện tại {current}")
+                        } else if parse(latest) > parse(current) {
+                            format!("Có bản cập nhật {latest} · hiện tại {current}")
+                        } else {
+                            format!("Bản đang dùng {current} · GitHub {latest}")
+                        }
+                    }
+                    Some(Task::Diagnose) => {
+                        return Ok(Some(Reply::Diagnostics(worker.call(json!({"op":"ping"}))?)));
                     }
                     Some(Task::Logout) => {
                         report::logout(&db, worker)?;
