@@ -1,0 +1,50 @@
+[general]
+language = "vi-VN"
+timezone = "Asia/Ho_Chi_Minh"
+auto_save = true
+
+[telegram]
+api_id = 0
+profiles_directory = ""
+executable = "auto"
+
+[groups]
+auto_join_after_authorized_import = true
+
+[campaign]
+groups_per_run = 5
+mode = "different_post_per_group"
+
+[posts]
+default_preset = "announcement"
+
+[schedule]
+enabled = false
+times = ["09:00:00"]
+missed_run = "skip"
+
+[capture]
+enabled = true
+mode = "desktop_when_supported"
+windows_per_batch = 5
+output_directory = "screenshots"
+
+[ui]
+inspector_width = 320
+
+[logging]
+level = "info"
+retention_days = 90
+compress_old_logs = true
+
+[worker]
+background_enabled = false
+
+[report]
+enabled = false
+timing = "after_run"
+images = "individual"
+summary = true
+as_file = false
+daily_time = "20:00:00"
+template = "Báo cáo {{date}} {{time}}\nTài khoản: {{account_count}} · Nhóm: {{group_count}}\nThành công: {{success_count}} · Lỗi: {{failed_count}} · Ảnh: {{screenshot_count}}\nTiến độ vòng: {{rotation_progress}} · Thời lượng: {{duration}}"

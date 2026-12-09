@@ -1,0 +1,17 @@
+/target/
+/dist/
+/.venv/
+*.session*
+**/tdata/
+**/__pycache__/
+.env
+config.toml
+layout.json
+*.db*
+/cache/
+/screenshots/
+/logs/
+/reports/
+/profiles/
+2FA.txt
+HDSD.txt

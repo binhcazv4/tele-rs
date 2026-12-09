@@ -1,0 +1,228 @@
+use crate::{
+    Result,
+    core::{self, Config, report, scheduler},
+    database,
+    ipc::{Telegram, Worker},
+};
+use chrono::Utc;
+use eframe::egui;
+use serde_json::{Value, json};
+use std::{
+    fs::File,
+    path::PathBuf,
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    time::Duration,
+};
+
+pub enum Task {
+    Verify(PathBuf),
+    Import {
+        input: String,
+        account: Option<i64>,
+        join: bool,
+    },
+    Run(i64),
+    Qr,
+    Password(String),
+    Logout,
+    Target(String),
+    Test,
+    Retry(i64),
+}
+pub enum Reply {
+    Message(String),
+    Qr(Value),
+}
+
+pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<Reply>) {
+    let (send, recv) = mpsc::channel();
+    let (reply, inbox) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut worker: Option<Worker> = None;
+        let mut qr_lock: Option<File> = None;
+        let mut ticks = 0;
+        loop {
+            let configuration = Config::load(&root);
+            let interval = if qr_lock.is_some() {
+                Duration::from_millis(850)
+            } else {
+                configuration
+                    .as_ref()
+                    .map(|c| {
+                        if c.schedule.enabled || c.report.enabled {
+                            Duration::from_secs(15)
+                        } else {
+                            Duration::from_secs(60)
+                        }
+                    })
+                    .unwrap_or(Duration::from_secs(15))
+            };
+            let task = match recv.recv_timeout(interval) {
+                Ok(task) => Some(task),
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => None,
+            };
+            let result = (|| -> Result<Option<Reply>> {
+                let config = Config::load(&root)?;
+                if task.is_none()
+                    && qr_lock.is_none()
+                    && !config.schedule.enabled
+                    && !config.report.enabled
+                {
+                    return Ok(None);
+                }
+                let mut db = database::connect(&root)?;
+                let mut ordinary_lock = None;
+                if qr_lock.is_none() {
+                    if task.is_none()
+                        && !scheduler::has_due(&db, &config, Utc::now())?
+                        && !report::due(&db, &config, Utc::now())?
+                    {
+                        return Ok(None);
+                    }
+                    ordinary_lock = Some(core::lock(&root)?);
+                    // The lock covers both session files and persisted in-flight state.
+                    database::recover(&mut db)?;
+                    worker = None;
+                }
+                if let Some(Task::Import {
+                    input,
+                    account: None,
+                    ..
+                }) = &task
+                {
+                    let mut count = 0;
+                    for link in core::links(input) {
+                        core::import_link(&db, None, &link?, None, false)?;
+                        count += 1;
+                    }
+                    return Ok(Some(Reply::Message(format!(
+                        "Đã lưu {count} liên kết, chưa vào hàng đợi đăng"
+                    ))));
+                }
+                if qr_lock.is_some()
+                    && task
+                        .as_ref()
+                        .is_some_and(|t| !matches!(t, Task::Qr | Task::Password(_) | Task::Logout))
+                {
+                    return Err("Hoàn thành hoặc hủy đăng nhập QR trước".into());
+                }
+                let worker = match worker.as_mut() {
+                    Some(worker) => worker,
+                    None => {
+                        worker = Some(Worker::start(&root, &config)?);
+                        worker.as_mut().unwrap()
+                    }
+                };
+                let message = match task {
+                    Some(Task::Verify(path)) => format!(
+                        "Đã xác thực Telegram ID {}",
+                        core::verify(&db, worker, &path)?
+                    ),
+                    Some(Task::Import {
+                        input,
+                        account,
+                        join,
+                    }) => {
+                        let mut results = vec![];
+                        for (index, link) in core::links(&input).into_iter().enumerate() {
+                            let result = link.and_then(|link| {
+                                core::import_link(&db, Some(worker), &link, account, join)
+                            });
+                            results.push(format!(
+                                "{} · {}",
+                                index + 1,
+                                result
+                                    .as_ref()
+                                    .map(|_| "đã xử lý".into())
+                                    .unwrap_or_else(|err| err.to_string())
+                            ));
+                            if let Err(err) = result {
+                                core::register_flood(&db, err.as_ref())?;
+                                if core::blocked(&db)? {
+                                    break;
+                                }
+                            }
+                        }
+                        results.join("\n")
+                    }
+                    Some(Task::Run(run)) => {
+                        core::run(&root, &mut db, &config, worker, run)?;
+                        let (_, state) = database::plan(&db, run)?;
+                        format!("Lượt {run} · {state}")
+                    }
+                    Some(Task::Target(link)) => {
+                        report::set_target(&db, worker, &link, config.report.as_file)?;
+                        "Đã xác minh và lưu nhóm nhận".into()
+                    }
+                    Some(Task::Test) => {
+                        report::test(&root, &db, &config, worker)?;
+                        "Đã gửi tin kiểm tra".into()
+                    }
+                    Some(Task::Retry(id)) => {
+                        report::retry(&root, &db, &config, worker, id)?;
+                        "Đã xử lý báo cáo".into()
+                    }
+                    Some(Task::Logout) => {
+                        report::logout(&db, worker)?;
+                        qr_lock = None;
+                        return Ok(Some(Reply::Qr(json!({"state":"login_required"}))));
+                    }
+                    Some(Task::Qr) | Some(Task::Password(_)) | None
+                        if qr_lock.is_some() || task.is_some() =>
+                    {
+                        let req = match task {
+                            Some(Task::Password(password)) => {
+                                json!({"op":"report_password","password":password})
+                            }
+                            Some(Task::Qr) => json!({"op":"report_login"}),
+                            _ => json!({"op":"report_status"}),
+                        };
+                        let info = worker.call(req)?;
+                        if info["state"] == "ready" {
+                            qr_lock = None;
+                            report::remember_identity(&db, &info)?;
+                        } else if info["state"] == "qr" || info["state"] == "2fa" {
+                            if qr_lock.is_none() {
+                                qr_lock = ordinary_lock.take();
+                            }
+                            ticks += 1;
+                            if ticks > 900 {
+                                qr_lock = None;
+                                ticks = 0;
+                                return Err("Đã hết thời gian chờ đăng nhập".into());
+                            }
+                        }
+                        return Ok(Some(Reply::Qr(info)));
+                    }
+                    None => {
+                        scheduler::tick(&root, &mut db, &config, worker, Utc::now())?;
+                        report::tick(&root, &mut db, &config, worker, Utc::now())?;
+                        return Ok(Some(Reply::Message("Đã kiểm tra tác vụ đến hạn".into())));
+                    }
+                    Some(Task::Qr | Task::Password(_)) => unreachable!(),
+                };
+                Ok(Some(Reply::Message(message)))
+            })();
+            if qr_lock.is_none() {
+                worker = None;
+                ticks = 0;
+            }
+            match result {
+                Ok(None) => continue,
+                Ok(Some(message)) => {
+                    if reply.send(message).is_err() {
+                        break;
+                    }
+                }
+                Err(err) => {
+                    if reply.send(Reply::Message(err.to_string())).is_err() {
+                        break;
+                    }
+                }
+            }
+            context.request_repaint();
+        }
+    });
+    (send, inbox)
+}

@@ -1,0 +1,87 @@
+"""Build relocatable native archives with verified standalone CPython."""
+import argparse
+import hashlib
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+from tempfile import TemporaryDirectory
+from urllib.request import urlretrieve
+
+CPYTHON = {
+    "linux-x64": (
+        "x86_64-unknown-linux-gnu",
+        "c74addcd1b033a6e4d60ead3ab47fcc995569027e01d3061c4a934f363c4a0cf",
+    ),
+    "linux-arm64": (
+        "aarch64-unknown-linux-gnu",
+        "d2a6c0d4ceea088f635b309a59d5d700a256656423225f96ddfb71d532adb1aa",
+    ),
+    "windows-x64": (
+        "x86_64-pc-windows-msvc",
+        "3c8b9b10a933909c98b9916297e2093b24a9c2abaa23df1c2622c2bfe052cb94",
+    ),
+}
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def sha256(path):
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--platform", choices=CPYTHON, required=True)
+    parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--python-archive", type=Path)
+    parser.add_argument("--wheelhouse", type=Path)
+    args = parser.parse_args()
+    target, digest = CPYTHON[args.platform]
+    args.output.mkdir(parents=True, exist_ok=True)
+    windows = args.platform.startswith("windows")
+    exe = "tgmanager.exe" if windows else "tgmanager"
+    name = f"telegram-rs-{args.platform}"
+    with TemporaryDirectory(prefix="tgrs-package-") as folder:
+        work = Path(folder)
+        archive = args.python_archive or work / "python.tar.gz"
+        if not archive.is_file():
+            urlretrieve(
+                f"https://github.com/astral-sh/python-build-standalone/releases/download/20251014/"
+                f"cpython-3.12.12%2B20251014-{target}-install_only_stripped.tar.gz",
+                archive,
+            )
+        if sha256(archive) != digest:
+            raise SystemExit("SHA-256 CPython không khớp")
+        with tarfile.open(archive) as package:
+            package.extractall(work, filter="data")
+        bundle = work / name
+        worker = bundle / "worker"
+        worker.mkdir(parents=True)
+        (work / "python").rename(bundle / "runtime")
+        for source, target_name in (
+            (args.binary, exe),
+            (ROOT / "README.md", "README.md"),
+            (ROOT / "spec.json", "spec.json"),
+            (ROOT / "config/config.example.toml", "config.example.toml"),
+            (ROOT / "assets/DejaVu-LICENSE.txt", "DejaVu-LICENSE.txt"),
+            (ROOT / "worker/telegram_worker.py", "worker/telegram_worker.py"),
+            (ROOT / "worker/requirements.lock", "worker/requirements.lock"),
+        ):
+            shutil.copy2(source, bundle / target_name)
+        command = [sys.executable, "-m", "pip", "install", "--no-build-isolation", "--no-compile",
+                   "--no-deps", "--require-hashes", "--target", str(worker / "vendor"),
+                   "-r", str(ROOT / "worker/requirements.lock")]
+        if args.wheelhouse:
+            command.extend(["--no-index", "--find-links", str(args.wheelhouse)])
+        subprocess.run(command, check=True)
+        subprocess.run([str(bundle / exe), "--data-dir", str(work / "smoke-db"), "doctor"], check=True, cwd=work)
+        extension = "zip" if windows else "gztar"
+        output = Path(shutil.make_archive(str(args.output / name), extension, work, name))
+        (args.output / f"{name}.sha256").write_text(f"{sha256(output)}  {output.name}\n", encoding="ascii")
+
+
+if __name__ == "__main__":
+    main()

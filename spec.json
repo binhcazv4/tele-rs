@@ -1,0 +1,664 @@
+{
+  "spec_version": "1.1",
+  "project": "TELEGRAM / RS",
+  "language": "vi-VN",
+  "agent_instruction": "Đọc toàn bộ đặc tả này, kiểm tra repository hiện tại và mã GTK cũ nếu có, lập kế hoạch ngắn rồi trực tiếp triển khai, chạy kiểm thử, sửa lỗi và thiết lập CI build Windows + Linux. Không chỉ trả về kế hoạch hay mockup. Ưu tiên tái sử dụng code, ít phụ thuộc, ít thao tác, không dùng AI runtime. Tự quyết định chi tiết nhỏ hợp lý và ghi lại các điểm chưa kiểm chứng trong README. Chỉ vận hành trên tài khoản do người dùng quản lý và nhóm đã cho phép đăng nội dung; không gửi thật trong CI hoặc kiểm thử mặc định.",
+  "scope": {
+    "purpose": "Quản lý lịch xuất bản nội dung đã được phép trong các nhóm Telegram, quản lý tài khoản, preset, tiến độ, bằng chứng và nhật ký.",
+    "must_have": [
+      "GUI Rust",
+      "Telethon",
+      "Windows và Linux từ cùng source",
+      "Một canvas node và một Inspector",
+      "Lịch chạy",
+      "Kho bài và preset",
+      "Log theo ngày",
+      "CLI",
+      "Ảnh xác nhận bài đăng"
+    ],
+    "out_of_scope": [
+      "AI runtime",
+      "Electron",
+      "Node engine tổng quát",
+      "Quét nhóm từ danh sách chat",
+      "Can thiệp profile Telegram chính",
+      "Tự động gửi quảng cáo không được phép",
+      "Đổi tài khoản để vượt giới hạn Telegram"
+    ]
+  },
+  "architecture": {
+    "gui": "Rust + egui/eframe; ưu tiên Glow nếu phù hợp các target; kiểm chứng trên CI",
+    "core": "Rust; Tokio khi cần async; serde, TOML, SQLite (rusqlite bundled nếu phù hợp), clap, tracing",
+    "telegram": "Một tiến trình Python worker dùng Telethon cho các tài khoản được ủy quyền; không mở một process Python cho mỗi account",
+    "ipc": "JSON Lines request/response/event qua stdin/stdout hoặc kênh local tương đương; request_id; stdout chỉ giao thức, stderr cho log; không chứa bí mật trong log",
+    "source_layout": [
+      "src/ui/",
+      "src/core/",
+      "src/database/",
+      "src/ipc/",
+      "src/platform/",
+      "worker/",
+      "config/",
+      "tests/",
+      ".github/workflows/"
+    ],
+    "platform": "Tách adapter Windows/Linux bằng cfg; Linux X11/Wayland có capability detection, không giả định compositor nào cũng điều khiển được cửa sổ.",
+    "reuse": "Nếu repo có node canvas GTK/BOUGY RS, kiểm tra license và tách logic trung lập: node model, tọa độ, Bézier, pan/zoom, layout, queue, theme. Không rewrite phần cũ đang hoạt động; không copy GTK widget vào egui. Nếu không có source cũ, triển khai thành module độc lập, không block.",
+    "performance": [
+      "Virtual scrolling cho danh sách dài",
+      "Cache avatar và metadata",
+      "Không polling liên tục khi idle",
+      "Không tải tài nguyên ảnh ngoài lúc cần",
+      "GUI repaint theo sự kiện",
+      "Không mở Telegram Desktop khi chỉ cần kiểm tra dữ liệu",
+      "Giới hạn bộ nhớ log live",
+      "Không render node ngoài viewport khi phù hợp"
+    ]
+  },
+  "ui": {
+    "theme": {
+      "background": "#000000",
+      "node_background": "#141414",
+      "node_header": "#202020",
+      "border": "#333333",
+      "accent": "#73C9A6",
+      "text": "#EAEAEA",
+      "muted_text": "#888888",
+      "animations": false,
+      "blur": false,
+      "compact": true
+    },
+    "reference": "BOUGY / RS: canvas node nền đen chấm bi, đường nối Bézier, tiêu đề node ngắn, thông tin tiến độ. Không sao chép cột trái của ảnh tham khảo.",
+    "layout": {
+      "top_toolbar": [
+        "Ô nhập link một hàng",
+        "Dán",
+        "Thêm",
+        "Tự tham gia (mặc định bật cho link đã xác nhận quyền)",
+        "Xem trước",
+        "Chạy",
+        "Tạm dừng/Dừng",
+        "Mở config"
+      ],
+      "center": "Canvas node chiếm toàn bộ vùng còn lại; không sidebar trái, không dashboard riêng, không tab chính.",
+      "right": "Inspector mặc định 320 logical px, kéo giãn, thu gọn; click node đổi nội dung, giữ vị trí cuộn và bộ lọc riêng từng node. Mọi lựa chọn nghiệp vụ và danh sách ở đây; không mở popup cho thao tác thông thường.",
+      "bottom": "Panel log thu gọn mặc định, kéo thay đổi chiều cao; thanh trạng thái tổng luôn hiển thị.",
+      "no_focus_steal": true
+    },
+    "canvas": {
+      "fixed_dot_background": true,
+      "dot_spacing_logical_px": 16,
+      "dot_radius_logical_px": 0.8,
+      "dot_color": "#303030",
+      "render_layers": [
+        "Nền chấm bi vẽ theo tọa độ viewport, không nhận pan/zoom",
+        "Dây nối theo tọa độ world",
+        "Node theo tọa độ world"
+      ],
+      "interaction": [
+        "Space+kéo để pan",
+        "Ctrl+cuộn zoom tại con trỏ",
+        "Kéo tiêu đề node để đổi vị trí",
+        "F fit all",
+        "Esc bỏ chọn",
+        "Tự căn chỉnh node",
+        "Tự lưu layout khi kết thúc kéo",
+        "Thu gọn node",
+        "Click node mở Inspector"
+      ],
+      "zoom_range": [
+        0.3,
+        2.5
+      ],
+      "workflow": "Topology cố định; được kéo node, chỉnh thông số, bật/tắt bước tùy chọn; không cho bypass xác nhận quyền, chống trùng và giới hạn Telegram.",
+      "nodes": [
+        {
+          "id": "accounts",
+          "title": "Tài khoản",
+          "summary": "Số sẵn sàng/tổng",
+          "inspector": [
+            "Thư mục cha",
+            "Avatar thật, tên hiển thị, username, trạng thái xác thực",
+            "Chọn tài khoản được phép dùng",
+            "Làm mới và kiểm tra session",
+            "Đường dẫn executable nếu cần"
+          ]
+        },
+        {
+          "id": "groups",
+          "title": "Nhóm",
+          "summary": "Tiến độ vòng, số chờ/lỗi",
+          "inspector": [
+            "Toàn bộ danh sách nhóm và hàng đợi (không có sidebar riêng)",
+            "Tên nhóm, avatar nếu có, trạng thái quyền",
+            "Lọc tất cả/đã đăng/chờ/lỗi",
+            "Tìm kiếm, tick chọn, sắp xếp, xóa có xác nhận",
+            "Ngày đăng gần nhất và tiến độ vòng",
+            "Link gốc và trạng thái tham gia"
+          ]
+        },
+        {
+          "id": "posts",
+          "title": "Kho bài",
+          "summary": "Số bài chưa sử dụng",
+          "inspector": [
+            "Preset mặc định",
+            "Editor nội dung",
+            "Biến chữ và URL",
+            "Media",
+            "Lịch sử sử dụng",
+            "Xem trước",
+            "Nhập hàng loạt"
+          ]
+        },
+        {
+          "id": "allocation",
+          "title": "Phân bổ",
+          "summary": "Số nhóm/lượt đã duyệt",
+          "inspector": [
+            "Số nhóm mỗi lượt",
+            "Dùng chung bài hoặc mỗi nhóm một bài",
+            "Tiến độ vòng",
+            "Xem trước danh sách đích và tài khoản đã được phép",
+            "Giới hạn nội dung theo nhóm"
+          ]
+        },
+        {
+          "id": "schedule",
+          "title": "Lịch chạy",
+          "summary": "Lịch kế tiếp",
+          "inspector": [
+            "Bật/tắt",
+            "Một lần/hằng ngày/theo thứ",
+            "Nhiều khung giờ",
+            "Múi giờ",
+            "Xử lý lỡ lịch",
+            "Chạy nền tùy chọn"
+          ]
+        },
+        {
+          "id": "publish",
+          "title": "Đăng bài",
+          "summary": "Tiến độ và trạng thái",
+          "inspector": [
+            "Xem trước bài",
+            "Trạng thái xác nhận",
+            "Pause/Resume/Dừng",
+            "Lỗi và kết quả từng lượt"
+          ]
+        },
+        {
+          "id": "capture",
+          "title": "Chụp ảnh",
+          "summary": "Số ảnh đã lưu/chờ",
+          "inspector": [
+            "Bật/tắt",
+            "Chế độ ảnh thật hoặc biên nhận",
+            "Thư mục lưu",
+            "Số cửa sổ mỗi batch",
+            "Bố cục tự động",
+            "Xem ảnh/chụp lại"
+          ]
+        },
+        {
+          "id": "report",
+          "title": "Gửi báo cáo",
+          "summary": "Trạng thái gửi gần nhất",
+          "inspector": [
+            "Đăng nhập QR, làm mới và 2FA",
+            "Tài khoản báo cáo riêng",
+            "Nhóm nhận đã được xác minh",
+            "Thời điểm, loại ảnh, tổng kết",
+            "Xem trước, gửi thử và đối soát"
+          ]
+        }
+      ],
+      "edges": [
+        [
+          "accounts",
+          "allocation"
+        ],
+        [
+          "groups",
+          "allocation"
+        ],
+        [
+          "posts",
+          "allocation"
+        ],
+        [
+          "allocation",
+          "publish"
+        ],
+        [
+          "schedule",
+          "publish"
+        ],
+        [
+          "publish",
+          "capture"
+        ],
+        [
+          "capture",
+          "report"
+        ]
+      ]
+    },
+    "interaction": {
+      "auto_save": true,
+      "autosave_debounce_ms": 400,
+      "undo": true,
+      "restore_defaults": true,
+      "advanced_collapsible": true,
+      "shortcuts": {
+        "Ctrl+Z": "Hoàn tác",
+        "Ctrl+P": "Xem trước",
+        "Ctrl+L": "Log",
+        "Ctrl+,": "Mở config"
+      },
+      "configuration_during_run": "Giữ snapshot của lượt đã duyệt; thay đổi áp dụng lượt sau; quyền bị thu hồi hoặc lệnh dừng có hiệu lực ngay.",
+      "notifications": "Lỗi inline và log; không popup, không âm thanh, không tự đưa GUI lên foreground; chỉ xác nhận hành động phá hủy hoặc gửi thật chưa được duyệt."
+    }
+  },
+  "profiles": {
+    "same_scan_on_windows_and_linux": true,
+    "input": "Chọn một thư mục cha chứa các thư mục account; không yêu cầu nhập từng thư mục.",
+    "example_layout": "Profiles/<account-folder>/{account.session,tdata/,optional Telegram.exe,optional 2FA.txt,optional HDSD.txt}",
+    "linux_reference_only": {
+      "common_executable_example": "/usr/bin/Telegram",
+      "launch_template": [
+        "/usr/bin/Telegram",
+        "-workdir",
+        "<profile-dir>"
+      ],
+      "note": "telegram-profiles.json cũ chỉ là tài liệu mô tả, không phải dependency runtime. -workdir trỏ tới thư mục cha chứa tdata. Không dùng Wine."
+    },
+    "windows": "Tự dò Telegram.exe trong profile/thư mục cha hoặc cài đặt hệ thống; cho chọn executable chung nếu không tìm được.",
+    "rules": [
+      "Số profile không cố định",
+      "Chỉ quét thư mục được người dùng chọn, không đọc profile hệ thống chính",
+      "Kiểm tra .session có định dạng Telethon hợp lệ; nếu không thì đánh dấu và cho xác thực thủ công",
+      "tdata dùng Telegram Desktop, không mặc định là session Telethon",
+      "Không tự đọc 2FA.txt/HDSD.txt; không chuyển đổi tdata hoặc trích xuất khóa xác thực",
+      "Không sửa/xóa dữ liệu nguồn; xử lý file session với locking và quyền truy cập an toàn",
+      "Dùng User ID trả về từ Telegram để phát hiện trùng",
+      "Xác thực session bằng kết nối thật khi người dùng cho phép; lưu trạng thái và cache tên/avatar",
+      "Nếu cần dùng Desktop làm bằng chứng, xác nhận đúng tài khoản; không suy đoán hai phiên là cùng account chỉ vì chung thư mục"
+    ],
+    "secrets": "api_id/api_hash nhập ở Inspector/config an toàn hoặc biến môi trường; ưu tiên OS credential store nếu có; config mẫu chỉ chứa placeholder; không commit session, tdata, token, mật khẩu, số điện thoại thật hoặc avatar vào repo. Gitignore và redact log bắt buộc."
+  },
+  "group_import": {
+    "source": "Chỉ link do người dùng nhập, không quét danh sách chat hay tự phát hiện nhóm ngoài danh sách.",
+    "input": "Ô một hàng, nút Dán đọc clipboard thật; xử lý newline, khoảng trắng và dấu phân cách khi paste nhiều link; chuẩn hóa và loại trùng sau khi resolve bằng peer ID.",
+    "authorization": "Link mời hoặc khả năng gửi không đồng nghĩa với quyền đăng nội dung quảng bá. Chỉ kích hoạt đăng/lịch khi người dùng xác nhận nhóm thuộc quyền quản lý hoặc có sự đồng ý rõ ràng cho nội dung này. Lưu bằng chứng/phạm vi quyền và trạng thái thu hồi.",
+    "auto_join_default": true,
+    "auto_join_behavior": "Sau khi người dùng xác nhận nhập và quyền tham gia, hỗ trợ tham gia bằng tài khoản được chỉ định/ủy quyền; không join đồng loạt bằng mọi tài khoản. Nhóm cần duyệt lưu pending; không bypass điều kiện hoặc giới hạn. Với nhóm chưa xác nhận, chỉ lưu ở trạng thái chưa đủ điều kiện.",
+    "metadata": [
+      "peer_id",
+      "title",
+      "avatar_cache",
+      "input_link",
+      "membership_state",
+      "publishing_permission",
+      "permission_scope",
+      "enabled",
+      "last_published_at",
+      "cycle_state"
+    ],
+    "ui": "Nhóm hợp lệ được tick cho quản lý sau khi nhập; chỉ nhóm đã xác nhận quyền mới vào hàng đợi đăng. Báo lỗi từng dòng, không popup."
+  },
+  "publishing": {
+    "account_count": "Không cố định. Có thể thêm/bớt profile mà không reset lịch sử.",
+    "target_count": "Không cố định; user chỉnh số nhóm/lượt trong Inspector và lưu mặc định. Chỉ giới hạn trong tập đích đã được duyệt.",
+    "account_assignment": "Không yêu cầu gán cứng một tài khoản cho mọi lịch. Chọn danh tính đã được cấp quyền đại diện xuất bản tại từng đích; không tự chuyển account để vượt giới hạn, hạn chế hoặc lệnh cấm. Một account được phép phụ trách nhiều nhóm nếu phù hợp quyền đã duyệt.",
+    "queue": "Duy trì vòng xuất bản của các nhóm đã cho phép, không đăng lại nhóm đã xác nhận hoàn tất trong cùng vòng. Không tự tái mở vòng để gửi lặp quảng cáo: vòng tiếp theo chỉ khi lịch/nội dung được phép tiếp tục và qua xem trước hoặc phê duyệt lịch cụ thể. Nhóm mới và thay đổi danh sách không xóa lịch sử cũ.",
+    "deduplication": "Dùng unique constraint theo cycle_id và peer_id; lưu intent và trạng thái trước gửi. Không đánh dấu hoàn tất trước xác nhận Telegram; nếu mất kết nối sau gửi mà chưa chắc kết quả, giữ trạng thái uncertain và yêu cầu đối soát, không tự gửi lại. Một worker/lock chống chạy đồng thời hai lượt trùng.",
+    "preview": "Hiện chính xác nhóm, danh tính được phép gửi, preset, nội dung đã render, media, URL, thời gian và các lý do loại trừ. Dry run không có side effect và không gửi/join.",
+    "limits": "Tuân thủ giới hạn API và quyền từng nhóm; pause khi FloodWait hoặc lỗi hạn chế, hiển thị lý do; không dùng account khác để lách. Không tự gửi tới nhóm chưa cho phép.",
+    "stop": "Pause/Resume, dừng khẩn cấp; dừng các tác vụ chưa gửi, không tuyên bố có thể thu hồi tin đã được Telegram nhận."
+  },
+  "posts": {
+    "preset_storage": "Preset tái sử dụng tách khỏi các bản nội dung trong kho. Lưu một vài preset mẫu trung tính, chỉnh sửa trực tiếp trong Inspector.",
+    "modes": [
+      "same_post",
+      "different_post_per_group"
+    ],
+    "default_mode": "different_post_per_group",
+    "variables": {
+      "syntax": "{{variable}}",
+      "types": [
+        "text",
+        "link"
+      ],
+      "link_example": {
+        "key": "kenh_chinh",
+        "label": "KÊNH TRANG CHỦ",
+        "url": "https://example.com"
+      },
+      "second_link_example": {
+        "key": "kenh_gif",
+        "label": "KÊNH GIF",
+        "url": "https://example.com/gif"
+      },
+      "render": "Gắn hyperlink bằng Telethon formatting entities hoặc parse mode an toàn; kiểm thử offset UTF-16 và emoji nếu dùng entities; không nối HTML thô từ input. Thiếu biến/URL hợp lệ thì chặn preview-ready."
+    },
+    "sample_presets": [
+      {
+        "id": "announcement",
+        "title": "Thông báo",
+        "body": "{{title}}\n\n{{content}}\n\n{{kenh_chinh}}"
+      },
+      {
+        "id": "resources",
+        "title": "Tài nguyên",
+        "body": "{{title}}\n\n{{content}}\n{{kenh_chinh}}\n{{kenh_gif}}"
+      }
+    ],
+    "media": [
+      "text",
+      "image",
+      "gif",
+      "video",
+      "caption",
+      "album khi API hỗ trợ"
+    ],
+    "import": [
+      "TXT",
+      "JSON",
+      "CSV"
+    ],
+    "history": "Lưu post_id và phiên bản nội dung, lịch sử sử dụng và ngày theo múi giờ cấu hình. Khi hết bài chưa dùng thì báo thiếu; không tự tái sử dụng. Mẫu bố cục vẫn dùng lại được. Link preview mặc định tắt.",
+    "preview": "Hiển thị chữ link có thể click, media và nội dung chính xác; chỉ mở URL theo thao tác người dùng."
+  },
+  "scheduler": {
+    "timezone": "Asia/Ho_Chi_Minh",
+    "supported": [
+      "one_shot",
+      "daily",
+      "days_of_week",
+      "multiple_times"
+    ],
+    "enabled_default": false,
+    "missed_run_default": "skip",
+    "background_default": false,
+    "rules": [
+      "Lưu cấu hình lịch cụ thể và phạm vi xuất bản đã phê duyệt",
+      "Tự chuẩn bị bản xem trước từ kho bài mỗi ngày",
+      "Lịch chưa được duyệt không gửi",
+      "Nếu quyền thay đổi, nội dung không hợp lệ hoặc hết bài, tạm dừng",
+      "Một execution lock ngăn chạy lịch trùng với thao tác GUI/CLI",
+      "Không chạy khi máy tắt; xử lý sleep/resume theo config",
+      "Chạy nền là lựa chọn riêng, không phụ thuộc tray"
+    ]
+  },
+  "capture": {
+    "default_enabled": true,
+    "mode": "desktop_when_supported",
+    "windows_per_batch": 5,
+    "layout": "Tự chọn 3x2 hoặc bố cục phù hợp diện tích màn hình; không ép cửa sổ dưới minimum size; nếu thiếu chỗ thì giảm batch. Nếu nhiều bài ở cùng profile, xử lý tuần tự trong profile đó.",
+    "workflow": "Sau khi Telegram xác nhận, lưu peer_id, message_id, profile_id, thời gian và link bài nếu truy cập được. Mở chính xác bài trong profile Desktop được ủy quyền, kiểm tra đúng tên nhóm và tin nhắn, chụp vùng cửa sổ có tiêu đề nhóm và nội dung. Lưu ảnh tổng hợp và ảnh crop riêng nếu đủ độ rõ. Không xác nhận ảnh khi chưa kiểm tra đúng bài.",
+    "windows_backend": "Win32 hoặc API capture phù hợp, chỉ target cửa sổ đã nhận diện; không chụp nội dung desktop ngoài phạm vi cần thiết nếu có thể tránh.",
+    "linux_backend": "X11 qua API phù hợp; Wayland qua capability của compositor hoặc portal có quyền; môi trường Umbriel có thể thử IPC + grim khi được cấu hình. Không giả định client có thể tự đặt vị trí cửa sổ Wayland hay tránh focus tuyệt đối.",
+    "fallback": "Nếu không hỗ trợ routing, capture, resize hoặc bị từ chối quyền, ghi lỗi inline và cho chụp thủ công/chụp lại. Cho xuất PNG biên nhận từ metadata đã xác nhận, ghi rõ là BIÊN NHẬN DO APP TẠO, không giả làm screenshot Telegram.",
+    "output": "screenshots/YYYY-MM-DD/<run_id>/; tên file sanitize, không chứa secret hoặc số điện thoại thật mặc định. Lưu riêng trạng thái capture với publish. Chụp lại không gửi lại.",
+    "privacy": "Không ghi bí mật, thông báo riêng tư hoặc ảnh ngoài cửa sổ mục tiêu vào file xuất. Không upload ảnh mặc định."
+  },
+  "logging": {
+    "enabled": true,
+    "rotation": "daily_local_timezone",
+    "path": "logs/YYYY-MM-DD.log",
+    "format": "Mỗi dòng có ISO timestamp + level + module + run_id (nếu có) + thông điệp đã redact; có thể dùng JSONL nếu hỗ trợ đọc thuận tiện.",
+    "levels": [
+      "DEBUG",
+      "INFO",
+      "WARN",
+      "ERROR"
+    ],
+    "default_level": "INFO",
+    "retention_days": 90,
+    "compress_old_logs": true,
+    "viewer": [
+      "Thu gọn dưới canvas",
+      "Chọn ngày",
+      "Lọc level/module/run",
+      "Tìm kiếm",
+      "Tự cuộn tùy chọn",
+      "Copy log",
+      "Mở file/thư mục log",
+      "Giới hạn số dòng giữ trong RAM"
+    ],
+    "redact": [
+      "api_hash",
+      "token",
+      "auth_key",
+      "password",
+      "2FA",
+      "session contents",
+      "private invite links",
+      "raw phone numbers",
+      "raw IPC payloads chứa bí mật"
+    ],
+    "implementation_note": "Kiểm thử rollover đúng múi giờ cấu hình (không mặc định giả định thư viện rotate theo local timezone). Worker Python gửi log đã sanitize; Rust làm writer tập trung hoặc phối hợp khóa. Lịch sử nghiệp vụ nằm SQLite, không dựa vào parse log."
+  },
+  "storage": {
+    "root": "Platform app data directory; cho phép portable data dir được chỉ định, không để bí mật trong repo.",
+    "paths": [
+      "config.toml",
+      "layout.json",
+      "state.db",
+      "presets/",
+      "cache/avatars/",
+      "logs/",
+      "screenshots/",
+      "reports/"
+    ],
+    "sqlite_entities": [
+      "accounts",
+      "groups",
+      "group_permissions",
+      "presets",
+      "posts",
+      "post_versions",
+      "schedules",
+      "cycles",
+      "runs",
+      "publish_intents",
+      "publish_results",
+      "captures",
+      "report_identity",
+      "report_target",
+      "reports"
+    ],
+    "reliability": [
+      "Schema version và migration",
+      "Transaction và unique constraints",
+      "Crash recovery",
+      "Atomic config/layout writes",
+      "Validation trước apply",
+      "Backup/restore không chứa secret mặc định",
+      "Hot reload chỉ áp dụng config hợp lệ",
+      "CSV report theo ngày"
+    ]
+  },
+  "config_defaults": {
+    "general": {
+      "language": "vi-VN",
+      "timezone": "Asia/Ho_Chi_Minh",
+      "auto_save": true
+    },
+    "telegram": {
+      "api_id": 0,
+      "api_hash": "",
+      "profiles_directory": "",
+      "executable": "auto",
+      "include_main_profile": false
+    },
+    "groups": {
+      "import_from_links_only": true,
+      "auto_join_after_authorized_import": true,
+      "require_explicit_publishing_permission": true
+    },
+    "campaign": {
+      "groups_per_run": 5,
+      "mode": "different_post_per_group",
+      "prevent_duplicates": true,
+      "require_preview_or_approved_schedule": true
+    },
+    "posts": {
+      "default_preset": "announcement",
+      "selection": "unused_first",
+      "reuse_after_exhausted": false,
+      "link_preview": false
+    },
+    "schedule": {
+      "enabled": false,
+      "times": [
+        "09:00"
+      ],
+      "missed_run": "skip"
+    },
+    "capture": {
+      "enabled": true,
+      "windows_per_batch": 5,
+      "save_individual": true,
+      "save_combined": true,
+      "output_directory": "screenshots"
+    },
+    "ui": {
+      "theme": "pure_black",
+      "inspector_width": 320,
+      "fixed_dots": true,
+      "animations": false,
+      "popup": false,
+      "steal_focus": false
+    },
+    "logging": {
+      "level": "info",
+      "retention_days": 90,
+      "compress_old_logs": true
+    },
+    "tray": {
+      "enabled": false,
+      "minimize_on_close": false
+    },
+    "worker": {
+      "background_enabled": false
+    },
+    "webhook": {
+      "enabled": false
+    },
+    "safety": {
+      "pause_on_flood_wait": true,
+      "retry_uncertain_delivery": false,
+      "redact_credentials": true
+    },
+    "report": {
+      "enabled": false,
+      "timing": "after_run",
+      "images": "individual",
+      "summary": true,
+      "as_file": false,
+      "daily_time": "20:00:00"
+    }
+  },
+  "config_ui": "Nút Mở config sử dụng editor mặc định hoặc editor được cấu hình (ví dụ micro trên Linux khi có terminal launcher); nút reload; lỗi validation inline; không mở editor lúc chạy lịch. Node khai báo schema/field metadata dùng chung để sinh Inspector, default và validation khi hợp lý; không overengineer framework.",
+  "cli": {
+    "binary": "tgmanager",
+    "commands": [
+      "status",
+      "preview",
+      "start",
+      "pause",
+      "resume",
+      "stop",
+      "capture",
+      "config",
+      "history",
+      "logs",
+      "doctor"
+    ],
+    "rules": "CLI dùng cùng Rust core, database, config và quyền với GUI. Start không bypass preview/phê duyệt, capture không gửi lại. JSON output tùy chọn. Webhook chỉ là thông báo kết quả tùy chọn, không mở server điều khiển công khai mặc định."
+  },
+  "build_and_release": {
+    "required_targets": [
+      "x86_64-pc-windows-msvc",
+      "x86_64-unknown-linux-gnu"
+    ],
+    "optional_targets": [
+      "aarch64-unknown-linux-gnu"
+    ],
+    "ci": "GitHub Actions matrix Windows và Linux runner native; checkout, cài dependencies được pin, Rust stable theo rust-toolchain nếu có, Python version được pin, fmt, clippy, unit/integration tests, release build --locked, đóng gói worker và runtime hoặc installer/bootstrap offline có tài liệu rõ ràng. Không dùng cross-compile giả lập để thay thế kiểm tra native.",
+    "artifacts": [
+      "telegram-rs-windows-x64.zip (exe + worker/runtime cần thiết)",
+      "telegram-rs-linux-x64.tar.gz (binary + worker/runtime cần thiết)",
+      "SHA256SUMS",
+      "README tiếng Việt",
+      "config.example.toml"
+    ],
+    "runtime": "Người dùng tải đúng artifact của OS và chạy không cần sửa source; nếu còn system dependency thì liệt kê và cung cấp cách kiểm tra bằng doctor. Pin dependency lockfile, không yêu cầu người dùng cài Python thủ công nếu có thể bundle đáng tin cậy. Không bundle Telegram Desktop nếu không cần; nhận diện executable đã cài.",
+    "ci_safety": "Mock Telegram API/worker; dummy profiles không chứa credential thật; không join nhóm hoặc gửi tin nhắn thật trong test. Không tải secrets từ repo.",
+    "acceptance": "Build thực tế trên cả Windows/Linux thông qua CI; lưu artifact và báo link workflow/release nếu môi trường có quyền. Nếu không chạy được GitHub Actions từ Codex Cloud, chạy các kiểm thử khả dụng, commit workflow để tự chạy khi push, ghi rõ target nào chưa xác minh. Không báo build thành công nếu chưa có kết quả."
+  },
+  "tests": [
+    "Quét 0/1/5/N profile; trùng user ID; thiếu session; tdata không hợp lệ; không đụng profile chính; không đọc 2FA.txt.",
+    "Parse paste nhiều link, normalize, dedup peer ID, link sai, pending approval, quyền bị thu hồi, chỉ nhận link đã nhập.",
+    "Cột trái không tồn tại; click node Nhóm hiện hàng đợi ở Inspector; click node khác đổi thông số; lưu layout; pan/zoom không biến đổi nền chấm bi.",
+    "Config auto-save, invalid config không ghi đè config tốt, hot reload, rollback, chạy snapshot ổn định.",
+    "Render preset biến link, Unicode/emoji, thiếu biến, same/different mode; không lấy lại bài đã đánh dấu khi mặc định không reuse.",
+    "Queue nhóm đã được phép, unique constraint và crash recovery, không đánh dấu thành công trước xác nhận, uncertain không resend, dry run không side effect, FloodWait không đổi account để bypass.",
+    "Scheduler timezone, nhiều giờ, lỡ lịch, khóa concurrent, thu hồi quyền, dừng tác vụ chưa gửi.",
+    "Mock capture thành công/thất bại, chụp lại độc lập với gửi, biên nhận có nhãn, batch layout không crop nhầm.",
+    "Log rollover theo ngày địa phương, retention, redact, lọc/copy, không lưu secret; CLI và GUI dùng chung trạng thái.",
+    "Smoke build Windows/Linux; đóng gói worker; doctor; thử GUI thật và Telegram Desktop thật chỉ khi có môi trường được ủy quyền.",
+    "QR/2FA và tài khoản báo cáo tách khỏi phân bổ; nhóm nhận do người dùng xác nhận; album, mẫu, gửi lại và đối soát báo cáo qua mock"
+  ],
+  "implementation_order": [
+    "Kiểm tra repo và code GTK có sẵn; khởi tạo CI và core",
+    "Config + SQLite + log + mock IPC",
+    "GUI canvas/Inspector + profile scan + preset editor",
+    "Nhóm theo link và quản lý quyền + preview",
+    "Lịch và xuất bản đã duyệt + recovery",
+    "Capture adapter + CLI + tray tùy chọn + báo cáo",
+    "Test toàn diện, build/package Windows/Linux, README và báo cáo giới hạn"
+  ],
+  "known_unknowns": [
+    "Chưa có source GTK cũ trong yêu cầu này, mức tái sử dụng chưa xác định.",
+    "Chưa xác minh định dạng và tính hợp lệ thực tế của các .session.",
+    "Chưa xác minh deep-link vào đúng Telegram Desktop profile, khả năng sắp xếp/chụp nhiều cửa sổ trên Umbriel/Wayland hoặc Windows.",
+    "Linux ARM64 là tùy chọn; target bắt buộc là Windows x64 và Linux x64; chưa có build nào được thực hiện bởi đặc tả này.",
+    "Nếu Telegram Desktop capture không thể hoạt động ổn định, giữ fallback trung thực và báo rõ, không giả lập ảnh chứng minh đã đăng."
+  ],
+  "definition_of_done": "Source hoàn chỉnh, GUI đúng bố cục, config mẫu, test, CI matrix và artifact release cho hai OS nếu CI thực thi được. Không chỉ scaffold. Ghi rõ các tính năng thực sự hoạt động, những điểm chưa kiểm chứng, các quyết định khác đặc tả và bằng chứng build/test; không tự đăng bài thật để chứng minh test.",
+  "report": {
+    "enabled_default": false,
+    "identity": "Telethon QR, 2FA và session riêng; chỉ gửi báo cáo; không đọc tdata chính",
+    "target": "Một nhóm được chỉ định, đã xác nhận và kiểm tra quyền gửi hình",
+    "timing": [
+      "after_capture",
+      "after_run",
+      "daily"
+    ],
+    "default_timing": "after_run",
+    "images": [
+      "individual",
+      "combined",
+      "both"
+    ],
+    "default_images": "individual",
+    "summary_default": true,
+    "silent": true,
+    "file_option": true,
+    "variables": [
+      "date",
+      "time",
+      "account_count",
+      "group_count",
+      "success_count",
+      "failed_count",
+      "screenshot_count",
+      "rotation_progress",
+      "duration"
+    ],
+    "recovery": "SQLite với khóa duy nhất theo đơn vị gửi; tách publish/capture/report. Đối soát marker trước khi thử lại kết quả chưa xác định. Chặn FloodWait và không đổi tài khoản."
+  }
+}

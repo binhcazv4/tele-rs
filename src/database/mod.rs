@@ -1,0 +1,224 @@
+use crate::{
+    Result,
+    core::{Plan, PostData},
+};
+use chrono::Utc;
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior::Immediate, params};
+use serde::Serialize;
+use std::{fs, path::Path, time::Duration};
+
+pub fn connect(root: &Path) -> Result<Connection> {
+    fs::create_dir_all(root)?;
+    let mut db = Connection::open(root.join("state.db"))?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
+    let tx = db.transaction_with_behavior(Immediate)?;
+    match tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
+        0 => {
+            tx.execute_batch(include_str!("schema.sql"))?;
+            tx.execute_batch(include_str!("report.sql"))?;
+        }
+        1 => tx.execute_batch(include_str!("report.sql"))?,
+        2 => (),
+        _ => return Err("Phiên bản dữ liệu chưa được hỗ trợ".into()),
+    }
+    tx.commit()?;
+    Ok(db)
+}
+
+#[derive(Debug, Serialize)]
+pub struct Account {
+    pub id: i64,
+    pub source: String,
+    pub title: String,
+    pub username: String,
+    pub avatar: String,
+    pub ready: bool,
+}
+pub fn accounts(db: &Connection) -> Result<Vec<Account>> {
+    let mut stmt =
+        db.prepare("SELECT id,source,title,username,avatar,ready FROM accounts ORDER BY title,id")?;
+    Ok(stmt
+        .query_map([], |r| {
+            Ok(Account {
+                id: r.get(0)?,
+                source: r.get(1)?,
+                title: r.get(2)?,
+                username: r.get(3)?,
+                avatar: r.get(4)?,
+                ready: r.get(5)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+#[derive(Debug, Serialize)]
+pub struct Group {
+    pub id: i64,
+    pub input: String,
+    pub peer: Option<i64>,
+    pub title: String,
+    pub membership: String,
+    pub enabled: bool,
+    pub account: Option<i64>,
+    pub scope: Option<String>,
+    pub last_sent: Option<String>,
+    pub avatar: String,
+    pub state: Option<String>,
+}
+pub fn groups(db: &Connection) -> Result<Vec<Group>> {
+    let mut stmt = db.prepare("SELECT g.id,g.input,g.peer,g.title,g.membership,g.enabled,p.account,p.scope,
+       (SELECT MAX(r.sent) FROM publish_results r JOIN publish_intents i ON r.intent=i.id WHERE i.peer=g.peer),
+       (SELECT i.state FROM publish_intents i WHERE i.peer=g.peer AND i.cycle=(SELECT MAX(id) FROM cycles)), g.avatar
+       FROM groups g LEFT JOIN group_permissions p ON p.group_id=g.id AND p.active=1 ORDER BY g.title,g.id")?;
+    Ok(stmt
+        .query_map([], |r| {
+            Ok(Group {
+                id: r.get(0)?,
+                input: r.get(1)?,
+                peer: r.get(2)?,
+                title: r.get(3)?,
+                membership: r.get(4)?,
+                enabled: r.get(5)?,
+                account: r.get(6)?,
+                scope: r.get(7)?,
+                last_sent: r.get(8)?,
+                state: r.get(9)?,
+                avatar: r.get(10)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+pub fn authorize(db: &mut Connection, group: i64, account: i64, scope: &str) -> Result<()> {
+    if scope.trim().is_empty() {
+        return Err("Cần mô tả bằng chứng và phạm vi quyền".into());
+    }
+    let tx = db.transaction_with_behavior(Immediate)?;
+    if !tx.query_row("SELECT EXISTS(SELECT 1 FROM groups WHERE id=? AND peer IS NOT NULL AND membership='member') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND ready=1)", params![group,account], |r| r.get::<_,bool>(0))? {
+        return Err("Cần nhóm đã tham gia và tài khoản đã xác thực".into());
+    }
+    tx.execute(
+        "UPDATE group_permissions SET active=0 WHERE group_id=?",
+        [group],
+    )?;
+    tx.execute(
+        "INSERT INTO group_permissions(group_id,account,scope,approved_at) VALUES (?,?,?,?)",
+        params![group, account, scope, Utc::now().to_rfc3339()],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+pub fn revoke(db: &Connection, group: i64) -> Result<()> {
+    db.execute(
+        "UPDATE group_permissions SET active=0 WHERE group_id=?",
+        [group],
+    )?;
+    Ok(())
+}
+pub fn delete_group(db: &mut Connection, group: i64) -> Result<()> {
+    let tx = db.transaction_with_behavior(Immediate)?;
+    tx.execute("DELETE FROM group_permissions WHERE group_id=?", [group])?;
+    tx.execute("DELETE FROM groups WHERE id=?", [group])?;
+    tx.commit()?;
+    Ok(())
+}
+pub fn save_post(db: &mut Connection, id: Option<i64>, post: &PostData) -> Result<i64> {
+    if post.title.trim().is_empty() {
+        return Err("Cần tiêu đề bài".into());
+    }
+    let tx = db.transaction_with_behavior(Immediate)?;
+    let id = if let Some(id) = id {
+        if tx.execute(
+            "UPDATE posts SET title=?,preset=? WHERE id=?",
+            params![post.title, post.preset, id],
+        )? != 1
+        {
+            return Err("Không tìm thấy bài".into());
+        }
+        id
+    } else {
+        tx.execute(
+            "INSERT INTO posts(title,preset) VALUES (?,?)",
+            params![post.title, post.preset],
+        )?;
+        tx.last_insert_rowid()
+    };
+    tx.execute(
+        "INSERT INTO post_versions(post,data) VALUES (?,?)",
+        params![id, serde_json::to_string(post)?],
+    )?;
+    tx.commit()?;
+    Ok(id)
+}
+pub fn posts(db: &Connection) -> Result<Vec<(i64, PostData, bool)>> {
+    let mut stmt = db.prepare("SELECT p.id,v.data,NOT EXISTS(SELECT 1 FROM publish_intents i JOIN post_versions old ON old.id=i.version WHERE old.post=p.id AND i.state!='cancelled') FROM posts p JOIN post_versions v ON v.id=(SELECT MAX(id) FROM post_versions WHERE post=p.id) ORDER BY p.id")?;
+    let mut rows = stmt.query([])?;
+    let mut result = Vec::new();
+    while let Some(row) = rows.next()? {
+        result.push((
+            row.get(0)?,
+            serde_json::from_str(&row.get::<_, String>(1)?)?,
+            row.get(2)?,
+        ));
+    }
+    Ok(result)
+}
+pub fn save_plan(db: &Connection, plan: &Plan) -> Result<i64> {
+    if plan.entries.is_empty() {
+        return Err("Không có đích đủ điều kiện".into());
+    }
+    db.execute(
+        "INSERT INTO runs(cycle,plan,state,created) VALUES (?,?,'approved',?)",
+        params![
+            plan.cycle,
+            serde_json::to_string(plan)?,
+            Utc::now().to_rfc3339()
+        ],
+    )?;
+    Ok(db.last_insert_rowid())
+}
+pub fn plan(db: &Connection, id: i64) -> Result<(Plan, String)> {
+    let (plan, state): (String, String) =
+        db.query_row("SELECT plan,state FROM runs WHERE id=?", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    Ok((serde_json::from_str(&plan)?, state))
+}
+pub fn current_cycle(db: &Connection) -> Result<i64> {
+    Ok(db.query_row("SELECT MAX(id) FROM cycles", [], |r| r.get(0))?)
+}
+pub fn control(db: &Connection, action: &str) -> Result<usize> {
+    if !matches!(action, "go" | "pause" | "stop") {
+        return Err("Lệnh điều khiển không hợp lệ".into());
+    }
+    Ok(db.execute(
+        "UPDATE runs SET control=? WHERE state='running' AND control!='stop'",
+        [action],
+    )?)
+}
+pub fn recover(db: &mut Connection) -> Result<()> {
+    let tx = db.transaction_with_behavior(Immediate)?;
+    tx.execute(
+        "UPDATE publish_intents SET state='uncertain' WHERE state='sending'",
+        [],
+    )?;
+    tx.execute(
+        "UPDATE runs SET state='interrupted' WHERE state='running'",
+        [],
+    )?;
+    tx.execute(
+        "UPDATE reports SET status='uncertain' WHERE status='sending'",
+        [],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+pub fn used_in_cycle(db: &Connection, cycle: i64, peer: i64) -> Result<bool> {
+    Ok(db
+        .query_row(
+            "SELECT 1 FROM publish_intents WHERE cycle=? AND peer=? AND state!='cancelled'",
+            params![cycle, peer],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}

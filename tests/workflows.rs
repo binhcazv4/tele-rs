@@ -1,0 +1,298 @@
+use chrono::{TimeZone, Utc};
+use rusqlite::params;
+use serde_json::{Value, json};
+use std::{fs, path::Path};
+use tgmanager::{
+    Result,
+    core::{self, Config, PostData, Variable, report, scheduler},
+    database as db,
+    ipc::{Rejection, Telegram},
+};
+
+#[derive(Default)]
+struct Mock {
+    calls: Vec<Value>,
+    replies: std::collections::VecDeque<Result<Value>>,
+}
+impl Telegram for Mock {
+    fn call(&mut self, req: Value) -> Result<Value> {
+        self.calls.push(req);
+        self.replies.pop_front().expect("mock expectation")
+    }
+}
+fn fixture(root: &Path) -> Result<rusqlite::Connection> {
+    let mut db = db::connect(root)?;
+    db.execute(
+        "INSERT INTO accounts(id,source,title,username) VALUES (31,'demo.session','Publisher','')",
+        [],
+    )?;
+    db.execute("INSERT INTO groups(id,input,peer,title,membership) VALUES (1,'https://t.me/teamone',-21,'Nhóm thử','member')",[])?;
+    db::authorize(&mut db, 1, 31, "Thông báo nội bộ đã duyệt")?;
+    db::save_post(
+        &mut db,
+        None,
+        &PostData {
+            title: "Tiêu đề".into(),
+            content: "Nội dung".into(),
+            preset: "plain".into(),
+            ..Default::default()
+        },
+    )?;
+    Ok(db)
+}
+
+#[test]
+fn config_validation_atomic_and_local_rotation() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut c = Config::load(root.path())?;
+    assert_eq!(c.schedule.times[0].to_string(), "09:00:00");
+    assert!(!c.report.enabled);
+    let backup = fs::read(Config::path(root.path()))?;
+    c.campaign.groups_per_run = 0;
+    assert!(c.save(root.path()).is_err());
+    assert_eq!(backup, fs::read(Config::path(root.path()))?);
+    let c = Config::load(root.path())?;
+    let before = Utc.with_ymd_and_hms(2026, 12, 9, 16, 59, 59).unwrap();
+    let after = before + chrono::Duration::seconds(2);
+    core::log(root.path(), &c, before, "info", "worker", None, "start")?;
+    core::log(
+        root.path(),
+        &c,
+        after,
+        "warn",
+        "report",
+        Some(1),
+        "uncertain",
+    )?;
+    assert!(root.path().join("logs/2026-12-09.log.gz").is_file());
+    assert!(root.path().join("logs/2026-12-10.log").is_file());
+    assert_eq!(
+        core::read_logs(root.path(), c.local(before).date_naive(), "start", 10)?.len(),
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn profile_scanning_and_links() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    assert!(core::scan(root.path())?.is_empty());
+    for n in 0..7 {
+        let folder = root.path().join(n.to_string());
+        fs::create_dir(&folder)?;
+        fs::write(folder.join("2FA.txt"), "secret fixture")?;
+        if n == 0 {
+            fs::create_dir(folder.join("tdata"))?;
+        }
+        if n == 1 {
+            fs::write(folder.join("invalid.session"), "invalid")?;
+        }
+    }
+    let profiles = core::scan(root.path())?;
+    assert_eq!(profiles.len(), 7);
+    assert!(profiles[0].tdata);
+    assert_eq!(profiles[0].status, "missing");
+    assert_eq!(profiles[1].status, "invalid");
+    let links = core::links(
+        "t.me/TeamOne, https://telegram.me/teamone\nhttps://t.me/joinchat/abcD-E; https://example.com/a",
+    );
+    assert_eq!(links.len(), 3);
+    assert_eq!(links[0].as_ref().unwrap(), "https://t.me/teamone");
+    assert_eq!(links[1].as_ref().unwrap(), "https://t.me/+abcD-E");
+    assert!(links[2].is_err());
+    Ok(())
+}
+
+#[test]
+fn html_safe_for_links_and_unicode() -> Result<()> {
+    let mut post = PostData {
+        title: "🐱 <b>".into(),
+        content: "A & B".into(),
+        ..Default::default()
+    };
+    post.variables.insert(
+        "home".into(),
+        Variable::Link {
+            label: "Xem 😀".into(),
+            url: "https://example.org/?x=1&y=2".into(),
+        },
+    );
+    let rendered = core::render("{{title}} {{content}} {{home}}", &post)?;
+    assert_eq!(rendered.text, "🐱 <b> A & B Xem 😀");
+    assert!(rendered.html.contains("🐱 &lt;b&gt; A &amp; B <a"));
+    assert!(rendered.html.contains("x=1&amp;y=2"));
+    assert!(core::render("{{unknown}}", &post).is_err());
+    Ok(())
+}
+
+#[test]
+fn preview_revocation_dedup_and_no_retry() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let cfg = Config::load(root.path())?;
+    let mut db = fixture(root.path())?;
+    let plan = core::preview(&db, &cfg, Utc::now())?;
+    assert_eq!(plan.entries.len(), 1);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM runs", [], |r| r.get::<_, i64>(0))?,
+        0
+    );
+    let revoked = db::save_plan(&db, &plan)?;
+    db::revoke(&db, 1)?;
+    let mut worker = Mock::default();
+    core::run(root.path(), &mut db, &cfg, &mut worker, revoked)?;
+    assert!(worker.calls.is_empty());
+    db::authorize(&mut db, 1, 31, "Phạm vi mới")?;
+    let changed = core::preview(&db, &cfg, Utc::now())?;
+    let run = db::save_plan(&db, &changed)?;
+    worker
+        .replies
+        .push_back(Err("dropped after request".into()));
+    core::run(root.path(), &mut db, &cfg, &mut worker, run)?;
+    assert_eq!(worker.calls.len(), 1);
+    assert_eq!(
+        db.query_row("SELECT state FROM publish_intents", [], |r| r
+            .get::<_, String>(0))?,
+        "uncertain"
+    );
+    assert!(core::preview(&db, &cfg, Utc::now())?.entries.is_empty());
+    assert!(core::run(root.path(), &mut db, &cfg, &mut worker, run).is_err());
+    assert!(core::preview(&db, &cfg, Utc::now())?.entries.is_empty());
+    Ok(())
+}
+
+#[test]
+fn floodwait_is_stored_and_lock_is_exclusive() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let cfg = Config::load(root.path())?;
+    let mut db = fixture(root.path())?;
+    let guard = core::lock(root.path())?;
+    assert!(core::lock(root.path()).is_err());
+    let run = db::save_plan(&db, &core::preview(&db, &cfg, Utc::now())?)?;
+    let mut worker = Mock::default();
+    worker.replies.push_back(Err(Box::new(Rejection {
+        code: "flood_wait".into(),
+        seconds: Some(30),
+    })));
+    core::run(root.path(), &mut db, &cfg, &mut worker, run)?;
+    assert!(core::blocked(&db)?);
+    assert_eq!(worker.calls.len(), 1);
+    assert_eq!(worker.calls[0]["account"], 31);
+    drop(guard);
+    assert!(core::lock(root.path()).is_ok());
+    Ok(())
+}
+
+#[test]
+fn schedule_slots_are_local_and_skip_missed() -> Result<()> {
+    let cfg = Config::default();
+    let now = Utc.with_ymd_and_hms(2026, 12, 9, 2, 0, 40).unwrap();
+    let mut approved = scheduler::Approved {
+        kind: scheduler::ScheduleKind::DaysOfWeek { days: vec![3] },
+        timezone: cfg.general.timezone,
+        times: vec!["09:00:00".parse()?, "10:30:00".parse()?],
+        missed: core::Missed::Skip,
+        limit: 5,
+        mode: core::Mode::SamePost,
+        approved: now - chrono::Duration::days(1),
+        new_cycle: false,
+    };
+    assert_eq!(
+        approved.due(now).unwrap(),
+        Utc.with_ymd_and_hms(2026, 12, 9, 2, 0, 0).unwrap()
+    );
+    assert!(approved.due(now + chrono::Duration::minutes(5)).is_none());
+    approved.missed = core::Missed::CatchUp;
+    assert!(approved.due(now + chrono::Duration::minutes(5)).is_some());
+    Ok(())
+}
+
+#[test]
+fn report_is_separate_and_reconciles_before_retry() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut cfg = Config::load(root.path())?;
+    cfg.report.enabled = true;
+    cfg.capture.mode = core::CaptureMode::Receipt;
+    let mut db = fixture(root.path())?;
+    assert!(report::remember_identity(&db, &json!({"state":"ready","id":31})).is_err());
+    report::remember_identity(&db, &json!({"state":"ready","id":88}))?;
+    let mut worker = Mock::default();
+    worker.replies.push_back(Ok(
+        json!({"peer":-75,"title":"Nhận báo cáo","membership":"member"}),
+    ));
+    report::set_target(&db, &mut worker, "https://t.me/reporting", false)?;
+    let run = db::save_plan(&db, &core::preview(&db, &cfg, Utc::now())?)?;
+    worker
+        .replies
+        .push_back(Ok(json!({"message":905,"link":"https://t.me/teamone/905"})));
+    worker
+        .replies
+        .push_back(Err("worker pipe interrupted".into()));
+    core::run(root.path(), &mut db, &cfg, &mut worker, run)?;
+    let evidence = db.query_row("SELECT intent,path FROM captures", [], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+    })?;
+    assert_eq!(&fs::read(&evidence.1)?[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(
+        worker
+            .calls
+            .iter()
+            .map(|r| r["op"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["report_group", "publish", "report_send"]
+    );
+    assert_eq!(worker.calls[2]["account"], 88);
+    assert_eq!(worker.calls[2]["peer"], -75);
+    let id = db.query_row("SELECT id FROM reports WHERE status='uncertain'", [], |r| {
+        r.get(0)
+    })?;
+    worker.replies.push_back(Ok(json!({"messages":[]})));
+    assert!(report::retry(root.path(), &db, &cfg, &mut worker, id).is_err());
+    worker.replies.push_back(Ok(json!({"messages":[852]})));
+    report::retry(root.path(), &db, &cfg, &mut worker, id)?;
+    assert_eq!(worker.calls.last().unwrap()["op"], "report_check");
+    worker.replies.push_back(Ok(json!({"messages":[853]})));
+    report::after_run(root.path(), &mut db, &cfg, &mut worker, run)?;
+    report::after_run(root.path(), &mut db, &cfg, &mut worker, run)?;
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM reports", [], |r| r.get::<_, i64>(0))?,
+        2
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM reports WHERE status='sent'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )?,
+        2
+    );
+    let _ = core::capture(root.path(), &db, &cfg, evidence.0)?;
+    assert_eq!(
+        worker.calls.iter().filter(|r| r["op"] == "publish").count(),
+        1
+    );
+    assert!(core::read_logs(root.path(), cfg.local(Utc::now()).date_naive(), "", 20)?.len() > 3);
+    Ok(())
+}
+
+#[test]
+fn crash_recovery_retains_uncertain_delivery() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let cfg = Config::load(root.path())?;
+    let mut db = fixture(root.path())?;
+    let plan = core::preview(&db, &cfg, Utc::now())?;
+    let run = db::save_plan(&db, &plan)?;
+    db.execute("UPDATE runs SET state='running' WHERE id=?", [run])?;
+    db.execute(
+        "INSERT INTO publish_intents(run,cycle,peer,version,state) VALUES (?,?,?,?,'sending')",
+        params![
+            run,
+            plan.cycle,
+            plan.entries[0].peer,
+            plan.entries[0].version
+        ],
+    )?;
+    db::recover(&mut db)?;
+    assert_eq!(db::plan(&db, run)?.1, "interrupted");
+    assert!(core::preview(&db, &cfg, Utc::now())?.entries.is_empty());
+    Ok(())
+}

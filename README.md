@@ -1,0 +1,85 @@
+# TELEGRAM / RS
+
+Ứng dụng Rust/egui quản lý lịch đăng nội dung được phép trong các nhóm Telegram. GUI và CLI dùng chung SQLite, cấu hình và worker Telethon. Workflow cố định đi từ tài khoản, nhóm và kho bài qua phân bổ, lịch, đăng bài, chụp ảnh và gửi báo cáo.
+
+## Cài đặt
+
+1. Giải nén gói đúng hệ điều hành và giữ `tgmanager`, `worker/` và `runtime/` cạnh nhau. Gói có CPython 3.12.12 và các thư viện Python đã khóa phiên bản. Worker không cần kết nối PyPI khi chạy.
+2. Trên Windows, mở `tgmanager.exe`. Trên Linux, chạy `./tgmanager` trong phiên X11 hoặc Wayland có OpenGL hoặc EGL. Chương trình có thể cần thư viện Mesa, X11, Wayland và XKB của hệ thống. Dùng `ldd ./tgmanager` và `./tgmanager doctor` để kiểm tra. Gói dựng trên Ubuntu 22.04, Ubuntu 24.04 và Debian 13 có yêu cầu glibc khác nhau.
+3. Tạo API ID và API hash tại `my.telegram.org`. Cung cấp `TG_API_ID` và `TG_API_HASH` qua biến môi trường của tiến trình trước khi mở ứng dụng. Hoặc lưu API ID trong TOML và tiếp tục truyền hash qua môi trường. Cấu hình mẫu không có khóa thật.
+4. Chạy `tgmanager doctor` để thử import Telethon, mở SQLite, xem hệ điều hành và executable Desktop được phát hiện. Lệnh này không gọi Telegram, không tham gia nhóm và không gửi tin.
+
+Dữ liệu mặc định nằm tại `%LOCALAPPDATA%\telegram-rs` trên Windows và `${XDG_DATA_HOME:-$HOME/.local/share}/telegram-rs` trên Linux. Dùng `--data-dir <đường-dẫn>` hoặc `TGMANAGER_DATA` cho bản portable. Khởi động đầu tiên sinh `config.toml`. Dùng **Mở config** và **Nạp config** để áp dụng một bản TOML hợp lệ. `config --defaults --confirm` khôi phục cấu hình mặc định.
+
+### Build từ mã nguồn
+
+```sh
+python -m venv .venv
+# Linux: . .venv/bin/activate
+# Windows PowerShell: .\.venv\Scripts\Activate.ps1
+python -m pip install setuptools==80.9.0 wheel==0.45.1
+python -m pip install --no-deps --no-build-isolation --require-hashes -r worker/requirements.lock
+cargo test --locked
+python -m unittest discover -s worker -p "test_*.py"
+cargo build --release --locked
+```
+
+Chỉ định executable của virtualenv qua `TGMANAGER_PYTHON` nếu chạy từ môi trường khác. CI dùng runner Windows x64 và Linux x64 native. Linux ARM64 là job tùy chọn. Các job kiểm tra host triple, chạy fmt, Clippy, test, build, gọi `doctor` bằng runtime trong gói rồi tải gói cùng checksum. Xác minh trên Linux bằng `sha256sum -c SHA256SUMS` hoặc Windows bằng `Get-FileHash -Algorithm SHA256 .\telegram-rs-windows-x64.zip`.
+
+## Xuất bản
+
+1. Tại **Tài khoản**, nhập thư mục cha chứa mỗi profile trong một thư mục con riêng. Mỗi profile đăng bài cần một tệp Telethon `.session` đã xác thực. Chọn **Kiểm tra phiên** để xác nhận danh tính qua Telegram. Phiên gốc được đọc ở chế độ chỉ đọc khi tạo bản SQLite riêng cho worker. Tạo phiên Telethon thủ công bằng quy trình xác thực Telethon nếu profile chỉ có `tdata`. App không chuyển đổi `tdata` hay đọc `2FA.txt`.
+2. Chọn tài khoản. Dán các liên kết do bạn cung cấp vào toolbar. Đánh dấu quyền tham gia khi muốn worker tham gia bằng tài khoản đó. Chọn nhóm trong **Nhóm**, nhập bằng chứng và phạm vi, rồi xác nhận tài khoản đại diện xuất bản. Khả năng join hay gửi tin không tự tạo quyền đăng bài.
+3. Trong **Kho bài**, lưu bài mới hoặc import TXT, CSV với cột `title,content,preset`, hoặc JSON là mảng các đối tượng bài. TXT tạo một mục văn bản cho mỗi dòng có nội dung. Sửa preset ngay ở mục mở rộng. Thiết lập biến sử dụng JSON, ví dụ
+
+   ```json
+   {
+     "kenh_chinh": {"label": "Tài liệu", "url": "https://example.com"},
+     "vung": "Miền Nam"
+   }
+   ```
+
+   Biến tích hợp gồm `{{title}}` và `{{content}}`. Media là các đường dẫn tuyệt đối, mỗi dòng một tệp. App kiểm tra lại fingerprint của media trước khi gửi.
+4. Chọn số đích và cách phân bổ. Bấm **Xem trước**, mở từng mục để xem danh tính, đích, preset, văn bản, URL và tệp media. Đánh dấu duyệt, bấm **Duyệt lượt**, rồi **Chạy**. Có thể tạm dừng, tiếp tục hoặc dừng các tác vụ chưa đến bước gửi.
+5. Nếu Telegram báo FloodWait, công cụ ghi thời điểm hết hạn chờ và không đổi tài khoản. Trạng thái `uncertain` cho biết có thể Telegram đã nhận yêu cầu; công cụ giữ nguyên hàng đợi và không tự gửi lại. Đối chiếu với Telegram trước khi quyết định nghiệp vụ tiếp theo. Bài đã dùng hoặc đang giữ để đối soát không quay lại kho chưa dùng.
+6. Node **Lịch chạy** lưu lịch theo múi giờ IANA, một lần, hằng ngày hoặc theo thứ ISO, với nhiều khung giờ. Chọn **Lưu và duyệt lịch** để chốt nhóm có quyền, cấu hình phân bổ và nguyên tắc mở vòng mới. Khi bị thu hồi quyền, cấu hình khác phạm vi duyệt hoặc hết bài, lịch tạm dừng. GUI kiểm tra lịch khi mở. Bật `worker.background_enabled` và chạy `tgmanager daemon` nếu muốn chạy nền riêng. Tùy chọn **Chạy bù** chọn khung gần nhất.
+
+Canvas hỗ trợ Space+kéo để pan, Ctrl+cuộn để zoom, kéo tiêu đề node, F để fit, Esc bỏ chọn, Ctrl+Z hoàn tác layout, Ctrl+P mở xem trước, Ctrl+L mở log và Ctrl+, mở config.
+
+## Bằng chứng và báo cáo
+
+Node **Chụp ảnh** tạo PNG có nhãn **BIÊN NHẬN DO APP TẠO** từ ID nhóm, tin nhắn và giờ Telegram xác nhận. Để lưu ảnh Telegram Desktop thật, tự mở đúng profile và đúng bài, chụp đúng vùng cần thiết rồi gắn PNG tại Inspector. Có thể mở ảnh đang lưu hoặc tạo lại biên nhận. Các thao tác này không gọi gửi bài.
+
+Node **Gửi báo cáo** mặc định tắt.
+
+1. Chọn **Đăng nhập bằng QR** và dùng Telegram trên thiết bị đang đăng nhập để quét mã từ mục Thiết bị. QR hết hạn sẽ đổi. Nhập 2FA ngay tại Inspector nếu được yêu cầu. Session báo cáo nằm riêng trong thư mục dữ liệu ứng dụng, không dùng `tdata` chính. User ID đã dùng để đăng bài không dùng được cho báo cáo và ngược lại.
+2. Tài khoản báo cáo cần tham gia sẵn nhóm nhận. Dán liên kết nhóm, xác nhận phạm vi báo cáo rồi bấm **Xác minh và lưu nhóm**. Worker kiểm tra danh tính, thành viên và quyền gửi media trên nhóm đó trước khi lưu. Công cụ không join nhóm báo cáo tự động.
+3. Chọn gửi sau lượt, sau mỗi ảnh hoặc cuối ngày theo giờ tùy chỉnh. Chọn ảnh riêng, ảnh tổng hợp từ các ảnh đã lưu hoặc cả hai. Sau đó bật nút tự động. Mặc định gửi các ảnh riêng thành album tối đa 10 mục, kèm một tin tổng kết riêng sau lượt. Tin gửi im lặng. Có thể chọn gửi ảnh dạng file. Khi nguồn chỉ có biên nhận, báo cáo giữ nhãn biên nhận trên PNG.
+4. Mục **Nâng cao** chỉnh giờ và mẫu. Các biến là `{{date}}`, `{{time}}`, `{{account_count}}`, `{{group_count}}`, `{{success_count}}`, `{{failed_count}}`, `{{screenshot_count}}`, `{{rotation_progress}}` và `{{duration}}`. Số liệu xuất bản và trạng thái gửi được giữ riêng.
+5. **Gửi thử** cần xác nhận và gửi một tin thật. **Gửi lại / đối soát** chỉ xử lý tác vụ báo cáo đã lưu. Khi kết quả chưa xác định, worker tìm mã đối soát trong tin nhắn của chính tài khoản tại nhóm nhận đã duyệt. Nếu chưa tìm được tin, tác vụ giữ trạng thái chưa xác định. Không có cơ chế tự gửi lại khi chưa đủ bằng chứng.
+
+## CLI
+
+| Lệnh | Thao tác |
+|---|---|
+| `status`, `doctor` | Trạng thái dữ liệu và chẩn đoán runtime |
+| `preview > plan.json` | Xuất bản xem trước JSON, không gọi Telegram |
+| `approve plan.json --confirm` | Duyệt kế hoạch sau khi đối chiếu lại với dữ liệu hiện tại |
+| `start --approved-run 12` | Chạy đúng lượt đã duyệt |
+| `pause`, `resume`, `stop` | Điều khiển lượt đang chạy |
+| `capture 1` | Tạo lại biên nhận cho intent 1 |
+| `capture 1 --attach anh.png --confirm` | Gắn PNG đã kiểm tra cho intent 1 |
+| `history --day 2026-12-09 --csv report.csv` | Xuất lịch sử theo ngày địa phương |
+| `logs --day 2026-12-09 --filter report` | Đọc log xoay theo ngày và tệp cũ đã nén |
+| `report history`, `report preview` | Xem hàng đợi báo cáo và mẫu tổng kết |
+| `report retry 1` | Gửi lại lỗi rõ ràng hoặc đối soát trạng thái chưa xác định |
+| `report test --confirm` | Gửi một tin kiểm tra đến nhóm báo cáo đã xác nhận |
+
+`state.db` giữ lịch sử và dữ liệu nghiệp vụ. `sessions/` chứa khóa truy cập Telegram, cần giữ ở thư mục dữ liệu cá nhân. `cache/`, `logs/`, `screenshots/` và `reports/` không nằm trong source. Không chia sẻ thư mục dữ liệu thật hoặc bản sao session. Log ứng dụng ghi tên sự kiện cố định, không ghi payload IPC, QR, mật khẩu hay link mời.
+
+## Phạm vi kiểm chứng và giới hạn
+
+- Test mặc định sử dụng SQLite tạm và mock Telegram. Chưa thử tài khoản Telegram thật, đăng nhập QR/2FA qua mạng, join nhóm, quyền Telegram ngoài thực tế, gửi media/album, URL bài riêng tư hay FloodWait thật.
+- Chưa có adapter tự định tuyến và xác minh profile Telegram Desktop hoặc tự chụp trên Win32, X11 và Wayland/Umbriel. Chế độ Desktop hiện dùng ảnh gắn thủ công và biên nhận có nhãn. Ảnh tổng hợp là montage từ ảnh đã lưu.
+- Hạn chế hiện tại gồm chưa có tray, webhook, OS credential store, thành phần sao lưu/khôi phục riêng, giới hạn nội dung tự động theo từng nhóm, và thao tác xác nhận kết quả đăng chưa xác định ngay trong GUI. Chính sách hạn mức, quyền, intent trước gửi và chống tự gửi lại đã có trong lõi.
+- Kiểm tra kết quả thực tế của từng target trong báo cáo bàn giao hoặc tab Actions. Gói Linux tạo trong Codex Cloud có thể yêu cầu glibc mới hơn gói từ runner Ubuntu 22.04.

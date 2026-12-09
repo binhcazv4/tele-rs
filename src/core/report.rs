@@ -1,0 +1,674 @@
+use crate::{
+    Result,
+    core::{self, Config, ReportImages, ReportTiming},
+    ipc::{Rejection, Telegram},
+};
+use chrono::{DateTime, NaiveDate, Utc};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+pub fn identity(db: &Connection) -> Result<Option<Value>> {
+    let data: Option<String> = db
+        .query_row("SELECT data FROM report_identity WHERE slot=1", [], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    data.map(|data| serde_json::from_str(&data).map_err(Into::into))
+        .transpose()
+}
+pub fn remember_identity(db: &Connection, info: &Value) -> Result<()> {
+    if info["state"] != "ready" {
+        return Ok(());
+    }
+    let id = info["id"].as_i64().ok_or("Thiếu danh tính Telegram")?;
+    if db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?)",
+        [id],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err("Tài khoản này thuộc danh sách đăng bài. Hãy đăng xuất và chọn tài khoản báo cáo riêng.".into());
+    }
+    db.execute("INSERT INTO report_identity VALUES (1,?,?) ON CONFLICT(slot) DO UPDATE SET account=excluded.account,data=excluded.data",
+        params![id,serde_json::to_string(info)?])?;
+    db.execute("DELETE FROM report_target WHERE account!=?", [id])?;
+    Ok(())
+}
+pub fn logout(db: &Connection, worker: &mut dyn Telegram) -> Result<()> {
+    worker.call(json!({"op":"report_logout"}))?;
+    db.execute_batch("DELETE FROM report_target; DELETE FROM report_identity;")?;
+    Ok(())
+}
+pub fn target(db: &Connection) -> Result<Option<Value>> {
+    let data: Option<String> = db
+        .query_row("SELECT data FROM report_target WHERE slot=1", [], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    data.map(|data| serde_json::from_str(&data).map_err(Into::into))
+        .transpose()
+}
+pub fn set_target(
+    db: &Connection,
+    worker: &mut dyn Telegram,
+    link: &str,
+    document: bool,
+) -> Result<Value> {
+    let id = identity(db)?
+        .and_then(|info| info["id"].as_i64())
+        .ok_or("Chưa đăng nhập tài khoản báo cáo")?;
+    let info = worker.call(
+        json!({"op":"report_group","account":id,"link":core::normalize(link)?,"document":document}),
+    )?;
+    let peer = info["peer"]
+        .as_i64()
+        .filter(|p| *p < 0)
+        .ok_or("Cần nhóm báo cáo đã tham gia")?;
+    if info["membership"] != "member" {
+        return Err("Tài khoản báo cáo chưa tham gia nhóm".into());
+    }
+    db.execute("INSERT INTO report_target VALUES (1,?,?,?) ON CONFLICT(slot) DO UPDATE SET account=excluded.account,peer=excluded.peer,data=excluded.data",
+        params![id,peer,serde_json::to_string(&info)?])?;
+    Ok(info)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Payload {
+    captions: Vec<String>,
+    paths: Vec<String>,
+    document: bool,
+    marker: String,
+}
+#[derive(Debug, Serialize)]
+pub struct Item {
+    pub id: i64,
+    pub run: Option<i64>,
+    pub peer: i64,
+    pub state: String,
+    pub time: String,
+    pub images: usize,
+    pub messages: Vec<i64>,
+}
+pub fn history(db: &Connection) -> Result<Vec<Item>> {
+    let mut stmt = db.prepare(
+        "SELECT id,run,peer,status,updated,payload,messages FROM reports ORDER BY id DESC LIMIT 200",
+    )?;
+    let mut rows = stmt.query([])?;
+    let mut result = vec![];
+    while let Some(r) = rows.next()? {
+        let body: Payload = serde_json::from_str(&r.get::<_, String>(5)?)?;
+        result.push(Item {
+            id: r.get(0)?,
+            run: r.get(1)?,
+            peer: r.get(2)?,
+            state: r.get(3)?,
+            time: r.get(4)?,
+            images: body.paths.len(),
+            messages: r
+                .get::<_, Option<String>>(6)?
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?
+                .unwrap_or_default(),
+        });
+    }
+    Ok(result)
+}
+
+fn selected(
+    db: &Connection,
+    run: Option<i64>,
+    date: Option<NaiveDate>,
+    config: &Config,
+) -> Result<Vec<(i64, PathBuf)>> {
+    let mut stmt=db.prepare("SELECT c.intent,c.path,r.sent FROM captures c JOIN publish_results r ON r.intent=c.intent
+        JOIN publish_intents i ON i.id=c.intent WHERE (?1 IS NULL OR i.run=?1) AND c.status IN ('receipt','verified_manual','manual_required') ORDER BY c.intent")?;
+    let mut rows = stmt.query([run])?;
+    let mut result = vec![];
+    while let Some(row) = rows.next()? {
+        let sent: DateTime<Utc> = row.get::<_, String>(2)?.parse()?;
+        let path = PathBuf::from(row.get::<_, String>(1)?);
+        if date.is_none_or(|date| config.local(sent).date_naive() == date) && path.is_file() {
+            result.push((row.get(0)?, path));
+        }
+    }
+    Ok(result)
+}
+
+pub fn template(input: &str, values: &[(&str, String)]) -> Result<String> {
+    let mut value = String::new();
+    let mut rest = input;
+    while let Some((before, tail)) = rest.split_once("{{") {
+        value.push_str(before);
+        let (key, next) = tail.split_once("}}").ok_or("Thiếu dấu đóng biến báo cáo")?;
+        value.push_str(
+            &values
+                .iter()
+                .find(|(name, _)| *name == key.trim())
+                .ok_or("Biến báo cáo không hỗ trợ")?
+                .1,
+        );
+        rest = next;
+    }
+    value.push_str(rest);
+    if value.encode_utf16().count() > 3900 || value.trim().is_empty() {
+        return Err("Tổng kết rỗng hoặc quá dài".into());
+    }
+    Ok(value)
+}
+pub const VARIABLES: [&str; 9] = [
+    "date",
+    "time",
+    "account_count",
+    "group_count",
+    "success_count",
+    "failed_count",
+    "screenshot_count",
+    "rotation_progress",
+    "duration",
+];
+
+pub fn summary(
+    db: &Connection,
+    config: &Config,
+    run: Option<i64>,
+    date: Option<NaiveDate>,
+    now: DateTime<Utc>,
+) -> Result<String> {
+    let mut stmt=db.prepare("SELECT id,plan,state,created FROM runs WHERE (?1 IS NULL OR id=?1) AND state NOT IN ('approved','running')")?;
+    let mut rows = stmt.query([run])?;
+    let mut accounts = std::collections::BTreeSet::new();
+    let mut groups = std::collections::BTreeSet::new();
+    let (mut success, mut failed, mut elapsed) = (0, 0, 0);
+    while let Some(row) = rows.next()? {
+        let created: DateTime<Utc> = row.get::<_, String>(3)?.parse()?;
+        if date.is_some_and(|date| config.local(created).date_naive() != date) {
+            continue;
+        }
+        let id: i64 = row.get(0)?;
+        let plan: core::Plan = serde_json::from_str(&row.get::<_, String>(1)?)?;
+        let mut intents=db.prepare("SELECT i.peer,i.state,r.sent FROM publish_intents i LEFT JOIN publish_results r ON i.id=r.intent WHERE i.run=?")?;
+        let mut intents = intents.query([id])?;
+        let mut end = created;
+        while let Some(intent) = intents.next()? {
+            let peer: i64 = intent.get(0)?;
+            groups.insert(peer);
+            if let Some(entry) = plan.entries.iter().find(|x| x.peer == peer) {
+                accounts.insert(entry.account);
+            }
+            let state: String = intent.get(1)?;
+            if state == "confirmed" {
+                success += 1;
+            } else if state != "cancelled" {
+                failed += 1;
+            }
+            if let Some(sent) = intent.get::<_, Option<String>>(2)? {
+                end = end.max(sent.parse()?);
+            }
+        }
+        elapsed += (end - created).num_seconds().max(0);
+    }
+    let local = config.local(now);
+    let total = core::scope(db)?.len();
+    let progress:i64=db.query_row("SELECT count(*) FROM publish_intents WHERE cycle=(SELECT max(id) FROM cycles) AND state='confirmed'",[],|r|r.get(0))?;
+    let values = [
+        date.unwrap_or(local.date_naive()).to_string(),
+        local.format("%H:%M").to_string(),
+        accounts.len().to_string(),
+        groups.len().to_string(),
+        success.to_string(),
+        failed.to_string(),
+        selected(db, run, date, config)?.len().to_string(),
+        format!("{progress}/{total}"),
+        format!("{elapsed} giây"),
+    ];
+    template(
+        &config.report.template,
+        &VARIABLES.into_iter().zip(values).collect::<Vec<_>>(),
+    )
+}
+
+fn recipients(db: &Connection) -> Result<(i64, i64)> {
+    Ok(db.query_row("SELECT t.account,t.peer FROM report_target t JOIN report_identity a ON a.account=t.account",[],|r|Ok((r.get(0)?,r.get(1)?)))
+        .optional()?.ok_or("Cần xác thực tài khoản và chọn nhóm báo cáo")?)
+}
+fn enqueue(
+    db: &Connection,
+    routing: (i64, i64),
+    run: Option<i64>,
+    key: &str,
+    config: &Config,
+    captions: Vec<String>,
+    paths: Vec<String>,
+) -> Result<()> {
+    let marker = db.query_row("SELECT 'TGRS-' || lower(hex(randomblob(10)))", [], |r| {
+        r.get::<_, String>(0)
+    })?;
+    let payload = Payload {
+        captions,
+        paths,
+        document: config.report.as_file,
+        marker,
+    };
+    let now = Utc::now().to_rfc3339();
+    db.execute("INSERT OR IGNORE INTO reports(report_key,run,account,peer,payload,status,created,updated) VALUES (?,?,?,?,?,'queued',?,?)",
+        params![key,run,routing.0,routing.1,serde_json::to_string(&payload)?,now,now])?;
+    Ok(())
+}
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+fn caption(db: &Connection, config: &Config, id: i64) -> Result<String> {
+    let e = core::evidence(db, id)?;
+    Ok(format!(
+        "{} · {} {}",
+        e.title,
+        config.local(e.date).format("%d/%m %H:%M"),
+        e.link
+    ))
+}
+
+fn dispatch(
+    root: &Path,
+    db: &Connection,
+    config: &Config,
+    worker: &mut dyn Telegram,
+    id: i64,
+    retry: bool,
+) -> Result<()> {
+    if core::blocked(db)? {
+        return Err("Đang chờ hết FloodWait".into());
+    }
+    let (account, peer, payload, state, retry_at, run): (
+        i64,
+        i64,
+        String,
+        String,
+        Option<i64>,
+        Option<i64>,
+    ) = db.query_row(
+        "SELECT account,peer,payload,status,retry_at,run FROM reports WHERE id=?",
+        [id],
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        },
+    )?;
+    if recipients(db)? != (account, peer) {
+        return Err("Danh tính hoặc nhóm báo cáo đã thay đổi".into());
+    }
+    let body: Payload = serde_json::from_str(&payload)?;
+    let now = Utc::now();
+    if retry_at.is_some_and(|at| at > now.timestamp()) {
+        return Err("Đang chờ hết FloodWait".into());
+    }
+    if state == "sent" {
+        return Ok(());
+    }
+    if matches!(state.as_str(), "sending" | "uncertain") {
+        if !retry {
+            return Ok(());
+        }
+        let result = worker
+            .call(json!({"op":"report_check","account":account,"peer":peer,"marker":body.marker,"count":body.paths.len().max(1)}));
+        if let Err(ref err) = result {
+            core::register_flood(db, err.as_ref())?;
+        }
+        let found = result?;
+        if found["messages"]
+            .as_array()
+            .is_some_and(|items| items.len() == body.paths.len().max(1))
+        {
+            db.execute(
+                "UPDATE reports SET status='sent',messages=?,updated=? WHERE id=?",
+                params![found["messages"].to_string(), now.to_rfc3339(), id],
+            )?;
+            let _ = core::log(root, config, now, "info", "report", run, "reconciled");
+            return Ok(());
+        }
+        return Err("Chưa tìm được tin báo cáo để đối soát. Kết quả vẫn chưa xác định.".into());
+    }
+    if state != "queued" && !(retry && state == "failed") {
+        return Ok(());
+    }
+    if body.paths.iter().any(|p| !Path::new(p).is_file()) {
+        db.execute(
+            "UPDATE reports SET status='failed',updated=? WHERE id=?",
+            params![now.to_rfc3339(), id],
+        )?;
+        let _ = core::log(root, config, now, "warn", "report", run, "missing_image");
+        return Err("Thiếu ảnh đã lưu".into());
+    }
+    if db.execute(
+        "UPDATE reports SET status='sending',updated=? WHERE id=? AND status=?",
+        params![now.to_rfc3339(), id, state],
+    )? != 1
+    {
+        return Ok(());
+    }
+    let _ = core::log(root, config, now, "info", "report", run, "sending");
+    let limit = if body.paths.is_empty() { 3950 } else { 920 };
+    let captions: Vec<String> = body
+        .captions
+        .iter()
+        .enumerate()
+        .map(|(index, text)| {
+            let text = text
+                .chars()
+                .scan(0, |count, c| {
+                    *count += c.len_utf16();
+                    (*count <= limit).then_some(c)
+                })
+                .collect::<String>();
+            if index == 0 {
+                escape(&format!("{text}\n{}", body.marker))
+            } else {
+                escape(&text)
+            }
+        })
+        .collect();
+    let html = if body.paths.len() > 1 {
+        json!(captions)
+    } else {
+        json!(captions.first())
+    };
+    let reply = worker.call(json!({"op":"report_send","account":account,"peer":peer,
+        "html":html,"media":body.paths,"document":body.document}));
+    let (state, messages, retry_at) = match reply {
+        Ok(info)
+            if info["messages"]
+                .as_array()
+                .is_some_and(|ids| ids.len() == body.paths.len().max(1)) =>
+        {
+            ("sent", Some(info["messages"].to_string()), None)
+        }
+        Err(err) => {
+            core::register_flood(db, err.as_ref())?;
+            let rejection = err.downcast_ref::<Rejection>();
+            let state = if rejection.is_some_and(|r| {
+                matches!(
+                    r.code.as_str(),
+                    "restricted" | "invalid" | "dependency" | "flood_wait"
+                )
+            }) {
+                "failed"
+            } else {
+                "uncertain"
+            };
+            (
+                state,
+                None,
+                rejection
+                    .and_then(|r| r.seconds)
+                    .map(|s| now.timestamp().saturating_add(s.min(604800) as i64)),
+            )
+        }
+        _ => ("uncertain", None, None),
+    };
+    db.execute(
+        "UPDATE reports SET status=?,messages=?,updated=?,retry_at=? WHERE id=?",
+        params![state, messages, Utc::now().to_rfc3339(), retry_at, id],
+    )?;
+    let _ = core::log(
+        root,
+        config,
+        Utc::now(),
+        if state == "sent" { "info" } else { "warn" },
+        "report",
+        run,
+        state,
+    );
+    if state == "sent" {
+        Ok(())
+    } else {
+        Err(format!("Báo cáo: {state}").into())
+    }
+}
+
+pub fn flush(
+    root: &Path,
+    db: &Connection,
+    config: &Config,
+    worker: &mut dyn Telegram,
+) -> Result<()> {
+    if !config.report.enabled {
+        return Ok(());
+    }
+    let mut stmt = db.prepare("SELECT r.id FROM reports r JOIN report_target t ON r.account=t.account AND r.peer=t.peer WHERE r.status='queued' ORDER BY r.id")?;
+    let ids = stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<i64>>>()?;
+    for id in ids {
+        dispatch(root, db, config, worker, id, false)?;
+    }
+    Ok(())
+}
+pub fn retry(
+    root: &Path,
+    db: &Connection,
+    config: &Config,
+    worker: &mut dyn Telegram,
+    id: i64,
+) -> Result<()> {
+    dispatch(root, db, config, worker, id, true)
+}
+pub fn test(
+    root: &Path,
+    db: &Connection,
+    config: &Config,
+    worker: &mut dyn Telegram,
+) -> Result<()> {
+    let route = recipients(db)?;
+    let key = format!(
+        "test:{}",
+        db.query_row("SELECT hex(randomblob(12))", [], |r| r.get::<_, String>(0))?
+    );
+    enqueue(
+        db,
+        route,
+        None,
+        &key,
+        config,
+        vec!["Tin nhắn kiểm tra báo cáo TELEGRAM / RS".into()],
+        vec![],
+    )?;
+    let id = db.last_insert_rowid();
+    dispatch(root, db, config, worker, id, false)
+}
+
+struct Batch<'a> {
+    key: &'a str,
+    run: Option<i64>,
+    images: &'a [(i64, PathBuf)],
+    include_summary: bool,
+    date: Option<NaiveDate>,
+}
+fn prepare(root: &Path, db: &mut Connection, config: &Config, batch: Batch<'_>) -> Result<()> {
+    let route = recipients(db)?;
+    let tx = db.transaction()?;
+    if matches!(
+        config.report.images,
+        ReportImages::Individual | ReportImages::Both
+    ) {
+        for (i, chunk) in batch.images.chunks(10).enumerate() {
+            let text = chunk
+                .iter()
+                .map(|(id, _)| caption(&tx, config, *id))
+                .collect::<Result<Vec<_>>>()?;
+            enqueue(
+                &tx,
+                route,
+                batch.run,
+                &format!("{}:individual:{i}", batch.key),
+                config,
+                text,
+                chunk
+                    .iter()
+                    .map(|(_, p)| p.to_string_lossy().into_owned())
+                    .collect(),
+            )?;
+        }
+    }
+    if matches!(
+        config.report.images,
+        ReportImages::Combined | ReportImages::Both
+    ) {
+        for (i, chunk) in batch
+            .images
+            .chunks(config.capture.windows_per_batch)
+            .enumerate()
+        {
+            let path =
+                root.join("reports")
+                    .join(format!("{}-{}.png", batch.key.replace(':', "-"), i));
+            if !path.exists() {
+                core::montage(
+                    &chunk.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>(),
+                    &path,
+                )?;
+            }
+            let text = chunk
+                .iter()
+                .map(|(id, _)| caption(&tx, config, *id))
+                .collect::<Result<Vec<_>>>()?
+                .join("\n");
+            enqueue(
+                &tx,
+                route,
+                batch.run,
+                &format!("{}:combined:{i}", batch.key),
+                config,
+                vec![text],
+                vec![path.to_string_lossy().into_owned()],
+            )?;
+        }
+    }
+    if batch.include_summary && config.report.summary {
+        let text = summary(&tx, config, batch.run, batch.date, Utc::now())?;
+        enqueue(
+            &tx,
+            route,
+            batch.run,
+            &format!("{}:summary", batch.key),
+            config,
+            vec![text],
+            vec![],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+pub fn after_capture(
+    root: &Path,
+    db: &mut Connection,
+    config: &Config,
+    worker: &mut dyn Telegram,
+    run: i64,
+    intent: i64,
+    _index: usize,
+) -> Result<()> {
+    let images = selected(db, Some(run), None, config)?
+        .into_iter()
+        .filter(|(id, _)| *id == intent)
+        .collect::<Vec<_>>();
+    prepare(
+        root,
+        db,
+        config,
+        Batch {
+            key: &format!("capture:{intent}"),
+            run: Some(run),
+            images: &images,
+            include_summary: false,
+            date: None,
+        },
+    )?;
+    flush(root, db, config, worker)
+}
+pub fn after_run(
+    root: &Path,
+    db: &mut Connection,
+    config: &Config,
+    worker: &mut dyn Telegram,
+    run: i64,
+) -> Result<()> {
+    let images = if config.report.timing == ReportTiming::AfterRun {
+        selected(db, Some(run), None, config)?
+    } else {
+        vec![]
+    };
+    prepare(
+        root,
+        db,
+        config,
+        Batch {
+            key: &format!("run:{run}"),
+            run: Some(run),
+            images: &images,
+            include_summary: true,
+            date: None,
+        },
+    )?;
+    flush(root, db, config, worker)
+}
+pub fn due(db: &Connection, config: &Config, now: DateTime<Utc>) -> Result<bool> {
+    if !config.report.enabled || recipients(db).is_err() || core::blocked(db)? {
+        return Ok(false);
+    }
+    if db.query_row("SELECT EXISTS(SELECT 1 FROM reports r JOIN report_target t ON r.account=t.account AND r.peer=t.peer WHERE r.status='queued')",[],|r|r.get::<_,bool>(0))? {return Ok(true);}
+    let local = config.local(now);
+    let today = local.date_naive();
+    let key = format!("report_day_{today}");
+    Ok(config.report.timing == ReportTiming::Daily
+        && local.time() >= config.report.daily_time
+        && db
+            .query_row("SELECT 1 FROM runtime WHERE key=?", [key], |_| Ok(()))
+            .optional()?
+            .is_none())
+}
+pub fn tick(
+    root: &Path,
+    db: &mut Connection,
+    config: &Config,
+    worker: &mut dyn Telegram,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    if !due(db, config, now)? {
+        return Ok(());
+    }
+    let local = config.local(now);
+    let date = local.date_naive();
+    let key = format!("report_day_{date}");
+    if config.report.timing == ReportTiming::Daily
+        && local.time() >= config.report.daily_time
+        && db
+            .query_row("SELECT 1 FROM runtime WHERE key=?", [&key], |_| Ok(()))
+            .optional()?
+            .is_none()
+    {
+        let images = selected(db, None, Some(date), config)?;
+        prepare(
+            root,
+            db,
+            config,
+            Batch {
+                key: &format!("day:{date}"),
+                run: None,
+                images: &images,
+                include_summary: true,
+                date: Some(date),
+            },
+        )?;
+        db.execute("INSERT OR IGNORE INTO runtime VALUES (?,1)", [key])?;
+    }
+    flush(root, db, config, worker)
+}
