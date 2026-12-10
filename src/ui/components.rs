@@ -117,6 +117,7 @@ pub enum Pick {
     CaptureDir,
     Evidence,
     Media,
+    TestImages,
     Import,
     PresetImport,
     PresetExport,
@@ -132,6 +133,7 @@ impl Pick {
                 "Ảnh, GIF và video",
                 &["png", "jpg", "jpeg", "gif", "mp4", "mov", "webp"],
             )),
+            Self::TestImages => Some(("Ảnh", &["png", "jpg", "jpeg"])),
             Self::Import => Some(("TXT, JSON, CSV", &["txt", "json", "csv"])),
             Self::PresetImport | Self::PresetExport => Some(("Preset BG_PR3A", &["json"])),
             Self::HistoryExport => Some(("Lịch sử CSV", &["csv"])),
@@ -179,7 +181,7 @@ impl Pick {
                             .collect()
                     } else if folder {
                         dialog.pick_folder().await.into_iter().collect::<Vec<_>>()
-                    } else if matches!(self, Self::Media) {
+                    } else if matches!(self, Self::Media | Self::TestImages) {
                         dialog.pick_files().await.unwrap_or_default()
                     } else {
                         dialog.pick_file().await.into_iter().collect()
@@ -216,7 +218,7 @@ impl Pick {
                         .collect()
                 } else if folder {
                     dialog.pick_folder().into_iter().collect()
-                } else if matches!(self, Self::Media) {
+                } else if matches!(self, Self::Media | Self::TestImages) {
                     dialog.pick_files().unwrap_or_default()
                 } else {
                     dialog.pick_file().into_iter().collect()

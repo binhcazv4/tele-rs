@@ -3,6 +3,7 @@ use crate::{
     core::{self, Config, report, scheduler},
     database,
     ipc::{Telegram, Worker},
+    platform::desktop,
 };
 use chrono::Utc;
 use eframe::egui;
@@ -36,6 +37,9 @@ pub enum Task {
     Logout,
     Target(String),
     Test,
+    TestReport(Vec<PathBuf>, String),
+    Desktop(Option<i64>, std::sync::Arc<std::sync::atomic::AtomicBool>),
+    CaptureTest(i64, String, bool),
     Retry(i64),
     SelectedReport(report::SelectedReport),
 }
@@ -46,6 +50,9 @@ pub enum Reply {
     Preview(core::daily::Review),
     Profiles(Vec<core::Profile>),
     Started,
+    DesktopProgress(usize, usize, desktop::Status),
+    DesktopDone,
+    CaptureTest(core::independent::Captured),
 }
 
 pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<Reply>) {
@@ -106,6 +113,31 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                 }
                 let mut db = database::connect(&root)?;
                 match &task {
+                    Some(Task::Desktop(selected, cancel)) => {
+                        let result = desktop::batch(
+                            &root,
+                            &db,
+                            &config,
+                            *selected,
+                            || cancel.load(std::sync::atomic::Ordering::Relaxed),
+                            |done, total, item| {
+                                let _ = reply.send(Reply::DesktopProgress(done, total, item));
+                                context.request_repaint();
+                            },
+                        );
+                        let _ = reply.send(Reply::DesktopDone);
+                        context.request_repaint();
+                        return result.map(|_| None);
+                    }
+                    Some(Task::CaptureTest(account, link, true)) => {
+                        return Ok(Some(Reply::CaptureTest(core::independent::capture(
+                            &root, &db, &config, *account, link,
+                        )?)));
+                    }
+                    Some(Task::CaptureTest(account, link, false)) => {
+                        core::independent::navigate(&root, &db, &config, *account, link)?;
+                        return Ok(Some(Reply::Message("Đã yêu cầu mở bài. Kiểm tra đúng tài khoản và tin nhắn trong Telegram.".into())));
+                    }
                     Some(Task::Preview) => {
                         return Ok(Some(Reply::Preview(core::daily::review(&mut db, &config)?)));
                     }
@@ -129,7 +161,9 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                     }
                     ordinary_lock = Some(core::lock(&root)?);
                     // The lock covers both session files and persisted in-flight state.
-                    database::recover(&mut db)?;
+                    if !matches!(task, Some(Task::Test | Task::TestReport(..))) {
+                        database::recover(&mut db)?;
+                    }
                     worker = None;
                 }
                 if let Some(Task::Import {
@@ -211,9 +245,19 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                         report::set_target(&db, worker, &link, config.report.as_file)?;
                         "Đã xác minh và lưu nhóm nhận".into()
                     }
-                    Some(Task::Test) => {
-                        report::test(&root, &db, &config, worker)?;
-                        "Đã gửi tin kiểm tra".into()
+                    Some(Task::Test | Task::TestReport(..)) => {
+                        let (images, text) = match &task {
+                            Some(Task::TestReport(images, text)) => {
+                                (images.as_slice(), text.as_str())
+                            }
+                            _ => (&[][..], ""),
+                        };
+                        let result =
+                            report::test_isolated(&root, &db, &config, worker, images, text)?;
+                        format!(
+                            "[TEST] {} · ID {:?} · {}",
+                            result.status, result.messages, result.time
+                        )
                     }
                     Some(Task::Retry(id)) => {
                         report::retry(&root, &db, &config, worker, id)?;
@@ -229,7 +273,9 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                         | Task::Preview
                         | Task::Approve(..)
                         | Task::ConfigChanged
-                        | Task::HistoryExport(..),
+                        | Task::HistoryExport(..)
+                        | Task::Desktop(..)
+                        | Task::CaptureTest(..),
                     ) => {
                         unreachable!()
                     }

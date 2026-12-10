@@ -1,3 +1,4 @@
+pub mod desktop;
 mod migrate;
 pub use migrate::{data_directory, gui_instance};
 
@@ -21,6 +22,16 @@ pub fn data_root() -> Result<PathBuf> {
     data_directory(&base.ok_or("Cần chỉ định --data-dir")?)
 }
 
+pub fn background(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
 pub fn open(path: &Path) -> Result<()> {
     #[cfg(windows)]
     let mut command = {
@@ -30,6 +41,7 @@ pub fn open(path: &Path) -> Result<()> {
     };
     #[cfg(not(windows))]
     let mut command = Command::new("xdg-open");
+    background(&mut command);
     command.arg(path).spawn()?;
     Ok(())
 }
@@ -64,12 +76,9 @@ pub fn desktop_executable(profile: &Path, configured: &str) -> Option<PathBuf> {
         .flatten()
         .find(|p| p.is_file());
     }
-    [
-        "/usr/bin/Telegram",
-        "/usr/bin/telegram-desktop",
-        "/usr/local/bin/Telegram",
-    ]
-    .into_iter()
-    .map(PathBuf::from)
-    .find(|p| p.is_file())
+    env::var_os("PATH")
+        .into_iter()
+        .flat_map(|value| env::split_paths(&value).collect::<Vec<_>>())
+        .flat_map(|dir| [dir.join("Telegram"), dir.join("telegram-desktop")])
+        .find(|p| p.is_absolute() && p.is_file())
 }

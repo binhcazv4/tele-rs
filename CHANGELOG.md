@@ -1,6 +1,14 @@
 # Nhật ký thay đổi BG_PR3A
 
 
+
+## 2.1.1
+
+- Sửa URI đọc session Windows cho đường dẫn canonical, thêm probe schema 7/8 từ runtime trong gói.
+- Tách GUI Windows khỏi CLI console và giữ worker chạy ẩn.
+- Mở nhanh profile Desktop đã bật, theo dõi tiến độ và hủy phần chưa mở.
+- Thêm Capture/Report thử độc lập cùng CLI, log và dữ liệu thử riêng.
+
 ## 2.1.0
 
 - Dashboard Bento theo bố cục 2+3 thẻ, lịch ngang, điều khiển lượt bên trái và Inspector bên phải.

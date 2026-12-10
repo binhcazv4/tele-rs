@@ -6,12 +6,18 @@ import json
 import logging
 import os
 import re
-from pathlib import Path
+from pathlib import Path, PureWindowsPath, PurePosixPath
 import sqlite3
 import sys
+import tempfile
+import traceback
 
 LOGGER = logging.getLogger("bg_pr3a.worker")
-LOGGER.addHandler(logging.NullHandler())
+handler = logging.StreamHandler(sys.stderr)
+handler.setFormatter(logging.Formatter("%(message)s"))
+LOGGER.addHandler(handler)
+LOGGER.setLevel(logging.WARNING)
+LOGGER.propagate = False
 TELETHON_VERSION = "1.45.0"
 
 
@@ -64,15 +70,46 @@ def latest_release():
     return {"version":tag}
 
 
+def readonly_session_uri(source, windows=None):
+    """Build a local SQLite URI without interpreting a Windows device path as an authority."""
+    windows = os.name == "nt" if windows is None else windows
+    raw = os.fspath(source)
+    if windows:
+        raw = raw.replace("/", "\\")
+        if raw.startswith("\\\\?\\"):
+            candidate = raw[4:]
+            if not re.match(r"^[a-zA-Z]:\\", candidate):
+                raise WorkerError("session_path_namespace")
+            raw = candidate
+        if raw.startswith("\\\\") or not re.match(r"^[a-zA-Z]:\\", raw):
+            raise WorkerError("session_path_namespace")
+        # SQLite's Windows build need not use the extended-length filesystem API.
+        if len(raw.encode("utf-16-le")) // 2 >= 260:
+            raise WorkerError("session_path_long")
+        parts = PureWindowsPath(raw).parts[1:]
+        if any(part in (".", "..") or part.endswith((" ", ".")) for part in parts):
+            raise WorkerError("session_path_namespace")
+        path = PureWindowsPath(raw)
+    else:
+        path = PurePosixPath(raw)
+        if not path.is_absolute():
+            path = PurePosixPath(os.path.abspath(raw))
+    return path.as_uri() + "?mode=ro"
+
+
 def clone_session(source, dest):
     if dest.exists():
         return
-    source = Path(source)
-    if not source.is_file():
-        raise WorkerError("session_missing")
-    tmp = dest.with_suffix(".tmp")
+    stage = "source_uri"
+    temporary = None
     try:
-        with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as src:
+        uri = readonly_session_uri(source)
+        stage = "source_exists"
+        if not Path(source).is_file():
+            raise WorkerError("session_missing")
+        stage = "open_source_ro"
+        with closing(sqlite3.connect(uri, uri=True)) as src:
+            stage = "validate_schema"
             required = {"version", "sessions", "entities", "sent_files", "update_state"}
             tables = {row[0] for row in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if not required <= tables:
@@ -80,13 +117,37 @@ def clone_session(source, dest):
             row = src.execute("SELECT version FROM version").fetchone()
             if row is None or row[0] not in (7, 8):
                 raise WorkerError("session_schema")
+            columns = {row[1] for row in src.execute("PRAGMA table_info(sessions)")}
+            required = {"dc_id", "server_address", "port", "auth_key", "takeout_id"}
+            if row[0] == 8:
+                required.add("tmp_auth_key")
+            if not required <= columns:
+                raise WorkerError("session_invalid")
             if src.execute("SELECT count(*) FROM sessions WHERE length(auth_key)=256").fetchone()[0] != 1:
                 raise WorkerError("session_unauthorized")
-            with closing(sqlite3.connect(tmp)) as target:
+            stage = "backup_temp"
+            with tempfile.NamedTemporaryFile(prefix=".publisher-", suffix=".tmp", dir=dest.parent, delete=False) as tmp:
+                temporary = Path(tmp.name)
+            with closing(sqlite3.connect(temporary)) as target:
                 src.backup(target)
-        tmp.replace(dest)
+        stage = "publish_copy"
+        try:
+            # Link publishes the finished file atomically and cannot replace an existing session.
+            if os.name == "nt":
+                temporary.rename(dest)
+            else:
+                os.link(temporary, dest)
+        except FileExistsError:
+            pass
+    except (OSError, sqlite3.Error, WorkerError) as error:
+        frames = ",".join(f"{frame.name}:{frame.lineno}" for frame in traceback.extract_tb(error.__traceback__))
+        LOGGER.warning("BGPR3A_DIAG session_stage_%s type_%s frames_%s", stage, type(error).__name__, frames.replace(":", "_").replace(",", "_"))
+        if isinstance(error, WorkerError):
+            raise
+        raise WorkerError("session_copy_" + stage) from None
     finally:
-        tmp.unlink(missing_ok=True)
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 class Service:
@@ -94,7 +155,12 @@ class Service:
         self.clients = {}
         self.qr = None
         self.qr_task = None
-        self.root = Path(os.environ["TG_WORKER_DATA"]).resolve()
+        root = os.environ.get("TG_WORKER_DATA", "")
+        if not root or not Path(root).is_absolute():
+            raise WorkerError("worker_data_path")
+        self.root = Path(root)
+        if not self.root.is_dir():
+            raise WorkerError("worker_data_path")
         self.session_dir = self.root / "sessions"
         self.session_dir.mkdir(mode=0o700, exist_ok=True)
 
@@ -212,7 +278,19 @@ class Service:
     async def dispatch(self, req):
         op = req["op"]
         if op == "ping":
-            return dependencies()
+            result = dependencies()
+            if os.name == "nt":
+                import ctypes
+                result["console"] = bool(ctypes.windll.kernel32.GetConsoleWindow())
+            return result
+        if op == "session_probe":
+            with tempfile.TemporaryDirectory(prefix=".probe-", dir=self.session_dir) as directory:
+                copy = Path(directory) / "probe.session"
+                clone_session(req["source"], copy)
+                dependencies()
+                from telethon.sessions import SQLiteSession
+                with closing(SQLiteSession(str(copy))) as session:
+                    return {"valid": bool(session.auth_key)}
         if op == "latest_release":
             return await asyncio.to_thread(latest_release)
         from telethon import utils

@@ -881,3 +881,117 @@ pub fn tick(
     }
     flush(root, db, config, worker)
 }
+
+#[derive(Debug, Serialize)]
+pub struct TestDelivery {
+    pub run_type: &'static str,
+    pub status: String,
+    pub messages: Vec<i64>,
+    pub time: String,
+}
+
+pub fn test_isolated(
+    root: &Path,
+    db: &Connection,
+    config: &Config,
+    worker: &mut dyn Telegram,
+    images: &[PathBuf],
+    text: &str,
+) -> Result<TestDelivery> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    if images.len() > 10 {
+        return Err("Chọn tối đa 10 ảnh cho một album thử".into());
+    }
+    if core::blocked(db)? {
+        return Err("Đang chờ hết FloodWait".into());
+    }
+    let route = recipients(db)?;
+    let folder = root.join("tests");
+    std::fs::create_dir_all(&folder)?;
+    let isolated = crate::database::connect(&folder)?;
+    isolated.execute("INSERT INTO report_identity(slot,account,data) VALUES (1,?,'{}') ON CONFLICT(slot) DO UPDATE SET account=excluded.account", [route.0])?;
+    isolated.execute("INSERT INTO report_target(slot,account,peer,data) VALUES (1,?,?,'{}') ON CONFLICT(slot) DO UPDATE SET account=excluded.account, peer=excluded.peer", params![route.0,route.1])?;
+    let mut hash = Sha256::new();
+    hash.update(route.0.to_le_bytes());
+    hash.update(route.1.to_le_bytes());
+    hash.update([u8::from(config.report.as_file)]);
+    hash.update(text.as_bytes());
+    let image_dir = folder.join("media");
+    let mut paths = Vec::new();
+    for path in images {
+        let mut image = Vec::new();
+        std::fs::File::open(path)?
+            .take(20 * 1024 * 1024 + 1)
+            .read_to_end(&mut image)?;
+        if image.len() > 20 * 1024 * 1024 {
+            return Err("Ảnh thử vượt 20 MiB".into());
+        }
+        let format = image::guess_format(&image)?;
+        let extension = match format {
+            image::ImageFormat::Png => "png",
+            image::ImageFormat::Jpeg => "jpg",
+            _ => return Err("Ảnh báo cáo thử phải là PNG hoặc JPEG".into()),
+        };
+        image::ImageReader::with_format(std::io::Cursor::new(&image), format).into_dimensions()?;
+        let digest = Sha256::digest(&image);
+        hash.update(digest);
+        let copy = image_dir.join(format!("{digest:x}.{extension}"));
+        if !copy.exists() {
+            core::atomic(&copy, &image)?;
+        }
+        paths.push(
+            copy.canonicalize()?
+                .into_os_string()
+                .into_string()
+                .map_err(|_| "Đường dẫn ảnh cần UTF-8")?,
+        );
+    }
+    let key = format!("test:{:x}", hash.finalize());
+    let captions = std::iter::once(format!(
+        "[TEST] {}",
+        if text.trim().is_empty() {
+            "BG_PR3A · Kiểm tra báo cáo"
+        } else {
+            text.trim()
+        }
+    ))
+    .chain(std::iter::repeat_with(String::new))
+    .take(images.len().max(1))
+    .collect();
+    enqueue(&isolated, route, None, &key, config, captions, paths)?;
+    let id: i64 =
+        isolated.query_row("SELECT id FROM reports WHERE report_key=?", [&key], |row| {
+            row.get(0)
+        })?;
+    let result = dispatch(&folder, &isolated, config, worker, id, true);
+    if let Some(until) = isolated
+        .query_row(
+            "SELECT value FROM runtime WHERE key='flood_until'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?
+    {
+        db.execute("INSERT INTO runtime VALUES ('flood_until',?) ON CONFLICT(key) DO UPDATE SET value=max(value,excluded.value)", [until])?;
+    }
+    let (status, messages, time): (String, Option<String>, String) = isolated.query_row(
+        "SELECT status,messages,updated FROM reports WHERE id=?",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    if let Err(error) = result
+        && !matches!(status.as_str(), "failed" | "uncertain" | "sending")
+    {
+        return Err(error);
+    }
+    Ok(TestDelivery {
+        run_type: "test",
+        status,
+        messages: messages
+            .map(|ids| serde_json::from_str(&ids))
+            .transpose()?
+            .unwrap_or_default(),
+        time,
+    })
+}

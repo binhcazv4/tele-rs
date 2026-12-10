@@ -592,3 +592,51 @@ fn reconcile_text_updates_existing_intent_without_resend() -> Result<()> {
     assert_eq!(report::recent_publications(&db)?.len(), 1);
     Ok(())
 }
+
+#[test]
+fn isolated_report_sends_album_and_reconciles_without_production_rows() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let cfg = Config::load(root.path())?;
+    let db = fixture(root.path())?;
+    db.execute("INSERT INTO report_identity VALUES (1,79,'{}')", [])?;
+    db.execute("INSERT INTO report_target VALUES (1,79,-45,'{}')", [])?;
+    let images: Vec<_> = [10, 20]
+        .into_iter()
+        .map(|color| -> Result<_> {
+            let name = root.path().join(format!("fixture-{color}.png"));
+            fs::write(&name, core::png_bytes(2, 2, &[color; 12])?)?;
+            Ok(name)
+        })
+        .collect::<Result<_>>()?;
+    let mut telegram = Mock::default();
+    telegram.replies.push_back(Err("connection lost".into()));
+    let result = report::test_isolated(root.path(), &db, &cfg, &mut telegram, &images, "Album")?;
+    assert_eq!(result.status, "uncertain");
+    assert_eq!(
+        telegram.calls[0]["html"][0]
+            .as_str()
+            .unwrap()
+            .lines()
+            .next(),
+        Some("[TEST] Album")
+    );
+    assert_eq!(telegram.calls[0]["media"].as_array().unwrap().len(), 2);
+    telegram.replies.push_back(Ok(json!({"messages":[42,43]})));
+    let result = report::test_isolated(root.path(), &db, &cfg, &mut telegram, &images, "Album")?;
+    assert_eq!(result.messages, [42, 43]);
+    assert_eq!(telegram.calls[1]["op"], "report_check");
+    assert_eq!(telegram.calls[1]["account"], 79);
+    assert_eq!(telegram.calls[1]["peer"], -45);
+    assert!(report::history(&db)?.is_empty());
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM runs", [], |row| row
+            .get::<_, usize>(0))?,
+        0
+    );
+    assert!(root.path().join("tests/state.db").is_file());
+    assert!(
+        core::independent::capture(root.path(), &db, &cfg, 31, "https://t.me/teamone/42").is_err()
+    );
+    assert!(!root.path().join("tests/captures").exists());
+    Ok(())
+}

@@ -1,8 +1,8 @@
 {
-  "spec_version": "2.1",
+  "spec_version": "2.1.1",
   "project": "BG_PR3A",
   "language": "vi-VN",
-  "agent_instruction": "Đặc tả này thay thế các prompt UI và yêu cầu triển khai trước. Đọc repo hiện tại, bảo toàn chức năng đang hoạt động, trực tiếp sửa code, test, build và đóng gói. Không dừng ở mockup. Tự quyết định chi tiết kỹ thuật nhỏ, không hỏi lại thông tin hay xác nhận quyền đã được cung cấp trong phạm vi được phép. Không vượt quyền hệ thống, sandbox hoặc cơ chế bảo vệ Telegram. Chỉ xuất bản tới nhóm và tài khoản được ủy quyền; không gửi thật trong CI. Ưu tiên một lần thiết lập, mỗi ngày một nút, ít tài nguyên, không AI runtime. Bản 2.1 ưu tiên layout desktop tại ui.desktop_layout_reference; thay thế các minh họa dashboard vòng tròn lớn trước đó. Không thay đổi nghiệp vụ chỉ vì chỉnh UI.",
+  "agent_instruction": "Đặc tả này thay thế các prompt UI và yêu cầu triển khai trước. Đọc repo hiện tại, bảo toàn chức năng đang hoạt động, trực tiếp sửa code, test, build và đóng gói. Không dừng ở mockup. Tự quyết định chi tiết kỹ thuật nhỏ, không hỏi lại thông tin hay xác nhận quyền đã được cung cấp trong phạm vi được phép. Không vượt quyền hệ thống, sandbox hoặc cơ chế bảo vệ Telegram. Chỉ xuất bản tới nhóm và tài khoản được ủy quyền; không gửi thật trong CI. Ưu tiên một lần thiết lập, mỗi ngày một nút, ít tài nguyên, không AI runtime. Bản 2.1 ưu tiên layout desktop tại ui.desktop_layout_reference; thay thế các minh họa dashboard vòng tròn lớn trước đó. Không thay đổi nghiệp vụ chỉ vì chỉnh UI. Bản 2.1.1 giữ nguyên layout desktop V2.1 và bổ sung bản vá SQLite Windows, chế độ GUI không console, nút mở nhanh cửa sổ Telegram Desktop và kiểm thử Capture/Report độc lập. Các mục mới có ưu tiên nếu xung đột. Không thực hiện gửi thử thật trong CI.",
   "scope": {
     "purpose": "Quản lý lịch xuất bản nội dung đã được phép trong các nhóm Telegram, quản lý tài khoản, preset, tiến độ, bằng chứng và nhật ký.",
     "must_have": [
@@ -171,7 +171,8 @@
         "Folder Picker chọn thư mục cha, quét tự động, refresh",
         "Avatar thật, tên, username nếu có, trạng thái đăng nhập độc lập với enabled",
         "Drag handle, số thứ tự, toggle bên phải, bulk bật/tắt",
-        "API ID/Hash và executable trong Nâng cao; hash che mặc định, nút mắt"
+        "API ID/Hash và executable trong Nâng cao; hash che mặc định, nút mắt",
+        "Nút Mở tất cả cửa sổ (tài khoản đang bật) và mở từng tài khoản; hiển thị tiến độ/lỗi launch riêng, không mở console."
       ],
       "groups": [
         "Luôn hiện danh sách tổng mặc định, không giới hạn theo ngày",
@@ -190,12 +191,14 @@
       ],
       "capture": [
         "Switch, Folder Picker, number stepper, sơ đồ bố cục, gallery thumbnail theo ngày/nhóm/lượt",
-        "Xem, sao chép, mở file/thư mục, chụp lại độc lập"
+        "Xem, sao chép, mở file/thư mục, chụp lại độc lập",
+        "Nút Test chụp ảnh độc lập trong Nâng cao; preview ảnh thật và trạng thái từng bước."
       ],
       "report": [
         "QR đăng nhập trong Inspector hoặc avatar/tên acc chính; ẩn QR sau đăng nhập; 2FA inline",
         "Ô link nhóm nhận + Dán; xác minh tên/avatar và quyền gửi",
-        "Thời điểm, loại ảnh, xem trước album, gửi thử có xác nhận, gửi lại/đối soát, tiến độ; template trong Nâng cao"
+        "Thời điểm, loại ảnh, xem trước album, gửi thử có xác nhận, gửi lại/đối soát, tiến độ; template trong Nâng cao",
+        "Nút Test báo cáo và Test chụp + báo cáo trong Nâng cao, dùng đích báo cáo đã duyệt, nhãn [TEST]."
       ],
       "history": [
         "Mở qua Command Center; danh sách theo ngày/lượt; thumbnail, nhóm, thời gian, kết quả; lọc, tìm, mở bài gốc, CSV"
@@ -633,7 +636,11 @@
       "config",
       "history",
       "logs",
-      "doctor"
+      "doctor",
+      "test capture",
+      "test report",
+      "test capture-report",
+      "open-windows"
     ],
     "rules": "CLI dùng chung core/config/database/quyền, hỗ trợ --data-dir và JSON output. Start không vượt scope đã duyệt, capture không gửi lại. Webhook tùy chọn chỉ báo kết quả, không server công khai mặc định."
   },
@@ -673,7 +680,12 @@
     "Telethon 1.45.0 schema 7/8 fixture, runtime path và worker ping, API env/config precedence, missing/zero/empty API báo rõ; redact lỗi.",
     "QR refresh, 2FA mock, report retry/đối soát, không republish, album, báo cáo cuối ngày.",
     "Migration telegram-rs → bg_pr3a: bảo toàn dữ liệu, idempotent, không ghi đè, rollback.",
-    "Kiểm tra screenshot UI desktop: hàng 2+3 card, thanh lịch ngang, Command Center, Inspector phải luôn hiện mặc định; vòng nhỏ cạnh số, màu module đúng palette, không fake percent, reflow ở cửa sổ hẹp và DPI cao."
+    "Kiểm tra screenshot UI desktop: hàng 2+3 card, thanh lịch ngang, Command Center, Inspector phải luôn hiện mặc định; vòng nhỏ cạnh số, màu module đúng palette, không fake percent, reflow ở cửa sổ hẹp và DPI cao.",
+    "Windows SQLite URI regression: normal drive, extended-length drive, Unicode, spaces, reserved URI characters, missing source, UNC/long-path supported or explicit failure; source read-only, backup/rename and Telethon schema 7/8 fixture.",
+    "Windows extracted artifact GUI launch from Explorer: no console; worker startup/restart/probe no console flash; CLI stdout and worker logs still work. Verify actual native Windows test; GUI/manual visual verification separately if CI cannot inspect.",
+    "Open all enabled windows: 0/1/N profiles, disabled and report excluded, existing window dedup, repeated click, missing tdata/executable, per-profile failure, concurrency, cancel pending, no publication or state mutation; test launcher with mocks and real Desktop only in authorized environment.",
+    "Independent capture/report tests isolated from production; CI mock network sends, verify no fake screenshot and explicit failure.",
+    "SHA256SUMS regenerated after final archives and verified before release."
   ],
   "implementation_order": [
     "Audit repo và test hiện có; giữ backend đang chạy",
@@ -681,15 +693,17 @@
     "Bento/Inspector, components, setup checklist, daily one-click",
     "Profile picker chung, nhóm/tài khoản reorder và toggle, queue/preview",
     "Kho bài, scheduler, capture/gallery, report/QR, CLI và tray",
-    "Test toàn diện, build/package Windows/Linux, release, README/CHANGELOG"
+    "Test toàn diện, build/package Windows/Linux, release, README/CHANGELOG",
+    "V2.1.1: fix Windows URI, console subsystem and hidden worker, quick open windows, independent capture/report tests, regenerate verified artifacts; preserve V2.1 UI and existing data."
   ],
   "known_unknowns": [
     "Source hiện tại chưa được kiểm tra khi soạn đặc tả; Codex cần đối chiếu để tránh viết trùng.",
     "Telethon 1.45.0 đã được người dùng xác nhận import thành công trên CachyOS; schema 7 và artifact mới vẫn cần test.",
     "Chưa xác minh capture nhiều cửa sổ và deep-link đúng profile trên Windows/X11/Wayland (Umbriel); dùng capability detection và fallback trung thực.",
-    "Linux ARM64 tùy chọn; đặc tả không phải bản build."
+    "Linux ARM64 tùy chọn; đặc tả không phải bản build.",
+    "Extended-length SQLite URI error reproduced by user; actual GUI IPC input and success after patch remain unverified. Window identity and capture capabilities need real native validation, especially Umbriel Wayland. No source inspection in drafting this patch."
   ],
-  "definition_of_done": "GUI Bento hoàn chỉnh, setup một lần và chạy bằng một nút trong scope được duyệt, số liệu/vòng tiến độ thật, lưu thứ tự và toggle, profile picker chung, API config, Telethon tương thích, report/QR, log và migration an toàn. Test và artifact Windows/Linux thực tế; ghi rõ phần chưa kiểm chứng, không báo thành công giả, không gửi Telegram thật trong CI. UI đúng bố cục desktop 2+3 card, lịch và Command Center bên trái, Inspector bên phải mặc định, vòng nhỏ đa màu bên cạnh số liệu thật.",
+  "definition_of_done": "GUI Bento hoàn chỉnh, setup một lần và chạy bằng một nút trong scope được duyệt, số liệu/vòng tiến độ thật, lưu thứ tự và toggle, profile picker chung, API config, Telethon tương thích, report/QR, log và migration an toàn. Test và artifact Windows/Linux thực tế; ghi rõ phần chưa kiểm chứng, không báo thành công giả, không gửi Telegram thật trong CI. UI đúng bố cục desktop 2+3 card, lịch và Command Center bên trái, Inspector bên phải mặc định, vòng nhỏ đa màu bên cạnh số liệu thật. V2.1.1: Windows URI regression passed, GUI/worker no visible console, CLI/logs remain available, quick launch of enabled Desktop profiles verified, independent tests isolated, final artifact checksum matches. Disclose any native/UI tests not executed.",
   "daily_workflow": {
     "goal": "Thiết lập đầy đủ lần đầu, sau đó mở app và bấm Bắt đầu một lần mỗi ngày. Chỉ cần chỉnh khi có thay đổi thực sự.",
     "first_run": {
@@ -748,5 +762,55 @@
     "delivery": "Album theo giới hạn Telegram, tùy chọn gửi file giữ chất lượng; caption tên nhóm/giờ/link bài nếu phù hợp; mặc định silent + tổng kết. Chỉ gửi ảnh đúng phạm vi, không giả bằng chứng.",
     "template": "Báo cáo {{date}} {{time}}\nTài khoản: {{account_count}} · Nhóm: {{group_count}}\nThành công: {{success_count}} · Lỗi: {{failed_count}} · Ảnh: {{screenshot_count}}\nTiến độ vòng: {{rotation_progress}} · Thời lượng: {{duration}}",
     "reliability": "Trạng thái publish/capture/report độc lập. SQLite lưu run_id, target peer, message IDs, ảnh, trạng thái; đối soát trước retry; không gửi trùng, không dùng acc khác để né hạn chế, không đăng lại hoặc chụp lại nếu chỉ lỗi báo cáo. Gửi thử là thao tác rõ ràng. Log theo ngày đã redact."
+  },
+  "patch_2_1_1": {
+    "sqlite_windows": {
+      "observed": [
+        "Windows CPython bundled: SQLite 3.50.4 và Telethon 1.45.0 import được.",
+        "Đọc session schema 8 bằng URI đường dẫn thường thành công; backup, rename và SQLiteSession trên bản sao thành công.",
+        "Đường dẫn extended-length local drive do Rust canonicalize có thể tạo ra được tái hiện: pathlib.resolve().as_uri() tạo file://%3F/C%3A/...; sqlite3.connect(uri=True) báo invalid uri authority: %3F.",
+        "Chưa xác minh bản vá trên GUI thực tế, cần kiểm tra đường dẫn IPC thật đã redact."
+      ],
+      "requirements": [
+        "Sửa tại biên Rust/Python và helper tạo SQLite read-only URI. Chuẩn hóa extended-length local drive thành đường dẫn drive thường cho SQLite URI khi an toàn; không strip prefix mù quáng. Xử lý UNC, path thực sự dài hoặc namespace không hỗ trợ bằng phương án tương thích đã test hoặc báo lỗi rõ ràng. Không suy đoán UNC có thể mở qua SQLite URI.",
+        "Giữ Unicode, khoảng trắng, ký tự % # ?, path tuyệt đối; không encode hai lần. Giữ mode=ro cho nguồn; không tạo DB rỗng nếu nguồn không tồn tại.",
+        "Sử dụng SQLite backup API tới file tạm duy nhất trong session_dir có quyền ghi, đóng handle trước atomic rename; bảo vệ concurrent và dọn file tạm thuộc tác vụ. Không thay đổi nguồn, không ghi đè session đã tồn tại.",
+        "Kiểm tra đường dẫn TG_WORKER_DATA, source/dest và exception thực tế theo từng stage. Log error type, stage, traceback đã redact; không log đường dẫn chứa số điện thoại đầy đủ, token, API hash, auth_key hoặc raw session.",
+        "Giữ Telethon 1.45.0 đã pin và schema 7/8. Không tự hạ cấp hoặc yêu cầu đăng nhập lại để che lỗi path."
+      ]
+    },
+    "windows_console": {
+      "goal": "Mở BG_PR3A.exe bằng Explorer chỉ xuất hiện GUI; không nháy hay mở CMD/PowerShell/console kèm theo khi khởi động hoặc vận hành.",
+      "requirements": [
+        "Windows GUI binary dùng subsystem windows trong release (ví dụ windows_subsystem attribute hoặc linker phù hợp); không làm mất terminal output của CLI. Nếu cần, tách BG_PR3A-cli.exe sử dụng console subsystem và dùng chung core; cập nhật README và command examples.",
+        "Tất cả child process chạy nền như Python worker, helper và lệnh probe dùng CREATE_NO_WINDOW hoặc cơ chế Windows phù hợp; stdin/stdout/stderr pipe cho JSON IPC và log. Không dùng shell/cmd wrapper không cần thiết, không tạo detached console.",
+        "Không dùng CREATE_NO_WINDOW để ẩn cửa sổ Telegram Desktop được người dùng yêu cầu mở; vẫn phải hiển thị cửa sổ desktop bình thường. Không ẩn hộp thoại quyền bắt buộc hoặc lỗi quan trọng.",
+        "Giữ log theo ngày và diagnostics/doctor; GUI hiển thị lỗi worker dù không có console. Kiểm tra không deadlock khi đọc stderr/stdout, worker shutdown và process cleanup. Linux giữ hành vi hiện tại."
+      ]
+    },
+    "open_all_windows": {
+      "label": "Mở tất cả cửa sổ",
+      "placement": "Nút compact có icon cửa sổ trên module Tài khoản hoặc header Inspector Tài khoản; thêm action Ctrl+K. Không đổi bố cục 2+3 card hoặc che nút Bắt đầu.",
+      "default_scope": "Các tài khoản xuất bản đang bật, đã import và có profile Telegram Desktop hợp lệ trong thư mục cha đã chọn; không mở nhóm, không mở acc chính báo cáo, không mở tài khoản bị tắt mặc định.",
+      "requirements": [
+        "Dùng chung launcher với capture; phân giải Telegram executable theo OS và workdir của từng profile chứa tdata; sử dụng argument list an toàn, không ghép shell string. Chỉ mở Desktop chính thức đã cấu hình, không đọc/convert tdata hay trích xuất bí mật.",
+        "Nếu profile đã có cửa sổ đúng tài khoản, tái sử dụng; không tạo duplicate khi bấm nhiều lần. Nhận diện theo PID/window identity/workdir và khả năng platform; không coi mọi Telegram window là đúng profile, không đóng cửa sổ đang mở sẵn.",
+        "Mở theo thứ tự tài khoản đã lưu với bounded concurrency và timeout; UI không block, có tiến độ X/Y, trạng thái từng account, lỗi riêng và retry mục lỗi. Khi đang launch, chống bấm lặp; có thể hủy các launch chưa bắt đầu.",
+        "Thiếu tdata, executable hoặc không xác định đúng profile: báo inline và bỏ qua an toàn; không mở nhầm profile mặc định. Không yêu cầu nhập lại thông tin đã có.",
+        "Windows và Linux dùng chung logic nghiệp vụ, chỉ tách platform adapter. Wayland không giả định luôn có quyền enumerate/focus/move window; chỉ dùng capability/portal/compositor API được phép, hiển thị hạn chế. Không tự động đổi vị trí cửa sổ trừ tùy chọn xếp cửa sổ đã bật hoặc workflow capture.",
+        "Nút chỉ mở cửa sổ Desktop, không gửi bài, không join, không chạy lịch, không sửa session, không thay đổi tiến độ vòng. Không tự chạy khi khởi động app mặc định. Giữ khả năng mở từng tài khoản."
+      ]
+    },
+    "release_integrity": [
+      "Tạo SHA256SUMS sau khi tất cả archive cuối cùng hoàn tất; không thay archive sau khi hash. CI kiểm tra checksum từ file cuối cùng và test archive đã giải nén trên native runner trước upload. Nếu xác minh được sau upload, đối chiếu asset digest GitHub. Không công bố release thành công nếu checksum không khớp.",
+      "Giữ data migration idempotent và bảo toàn config/session/history. Bump version theo quy ước repo (đề xuất v2.1.1 nếu tag chưa tồn tại); build Windows/Linux, không overwrite tag đã công bố một cách âm thầm."
+    ]
+  },
+  "independent_tests": {
+    "capture": "Chọn profile đã import và link tin nhắn có sẵn trong phạm vi được phép; mở đúng profile Desktop, điều hướng, xác minh đúng bài, chụp thật, xem trước, kích thước, dung lượng, đường dẫn, thời gian và lỗi từng bước. Không đăng bài mới, không giả screenshot. Windows/X11/Wayland theo capability.",
+    "report": "Chọn ảnh hoặc dùng ảnh từ Test Capture; kiểm thử text, ảnh đơn và album bằng tài khoản báo cáo riêng đến đích đã duyệt, nhãn [TEST]. Chỉ gửi thật khi người dùng chủ động bấm test và xác nhận nếu cần; hiển thị message ID, thời gian, kết quả thật.",
+    "capture_report": "Kết hợp hai bước trên, không gửi bài mới vào nhóm nguồn; không gửi báo cáo ảnh nếu capture lỗi.",
+    "isolation": "run_type=test; lưu tests/captures và log test riêng; không tiêu thụ preset, đổi lịch, tiến độ vòng hoặc lịch sử production; mock tất cả gửi thật trong CI. Không tái gửi khi kết quả chưa xác định.",
+    "cli": "Dùng chung core GUI; thêm test capture, test report, test capture-report và mở cửa sổ nếu phù hợp. doctor kiểm tra runtime, dependency, database, executable, capture backend và compositor, không đọc bí mật."
   }
 }

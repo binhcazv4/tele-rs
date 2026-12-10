@@ -11,6 +11,9 @@
 
 Dữ liệu mặc định nằm tại `%LOCALAPPDATA%\bg_pr3a` trên Windows và `${XDG_DATA_HOME:-$HOME/.local/share}/bg_pr3a` trên Linux. Dùng `--data-dir <đường-dẫn>` hoặc `BG_PR3A_DATA` cho bản portable. Khởi động đầu tiên sinh `config.toml`. Dùng **Mở config** và **Nạp config** để áp dụng một bản TOML hợp lệ. `config --defaults --confirm` khôi phục cấu hình mặc định.
 
+
+Trên Windows, mở giao diện bằng `BG_PR3A.exe`. Dùng `BG_PR3A-cli.exe` từ PowerShell hoặc terminal cho các lệnh trong README. Trên Linux, `bg_pr3a` dùng cho cả hai chế độ. Python worker chạy nền qua pipe.
+
 ### Nâng cấp lên v2.1
 
 1. Thoát bản cũ và dừng daemon nếu đang chạy.
@@ -87,10 +90,22 @@ Mục **Gửi báo cáo** mặc định tắt.
 
 Mở **Lịch sử**, lọc theo ngày, ID lượt hoặc từ khóa rồi chọn từng bài Telegram đã xác nhận, rồi bấm **Xem trước báo cáo đã chọn**. Inspector hiện nhóm nhận và nội dung gồm tiêu đề, nhóm, thời điểm và liên kết nếu có. Bấm **Gửi báo cáo đã xem** để gửi bằng tài khoản báo cáo. Báo cáo lựa chọn là văn bản và có thể chia thành nhiều tin nhắn. Khi cùng lựa chọn đã gửi, thao tác lại không nhân đôi. Lỗi hoặc kết quả chưa xác định được xử lý tại **Gửi báo cáo**.
 
+
+### Mở Desktop và kiểm thử độc lập
+
+- Trong Inspector **Tài khoản**, chọn **Mở tất cả cửa sổ** hoặc một tài khoản đang bật. Công cụ mở Telegram với workdir đã xác minh theo profile và giữ các tiến trình cùng workdir. Nếu thiếu executable hoặc tdata, trạng thái của từng tài khoản hiện ngay trong Inspector. Có thể hủy phần chưa bắt đầu.
+- Trong **Chụp ảnh → Nâng cao · Test chụp ảnh**, chọn profile và dán link một tin có sẵn trong nhóm đã duyệt. Chọn **Mở bài trong Desktop**, tự đối chiếu đúng tài khoản và tin, rồi chọn **Chụp cửa sổ đã đối chiếu**. Windows dùng PrintWindow. X11 cần `xprop`, ImageMagick `import` và window manager hỗ trợ EWMH. Wayland dùng ảnh chụp thao tác thủ công rồi chọn ảnh trong Test báo cáo.
+- Trong **Báo cáo → Nâng cao · Test báo cáo**, chọn text, ảnh riêng, album tối đa 10 ảnh hoặc PNG vừa chụp. Bấm xác nhận để gửi nhãn `[TEST]` tới nhóm báo cáo đã duyệt. Ảnh, log và SQLite thử nằm tại `tests/` trong thư mục dữ liệu. Khi kết quả chưa rõ, lặp đúng nội dung và ảnh đã chọn để đối soát, tránh gửi trùng.
+- Probe session cục bộ dùng `doctor --session "đường dẫn.session"`. Nguồn được mở chỉ đọc. Trên Windows, đường dẫn UNC, namespace thiết bị và đường dẫn quá dài trả lỗi rõ ràng. Phiên làm việc đã lưu được giữ.
+
 ## CLI
 
 | Lệnh | Thao tác |
 |---|---|
+| `open-windows [--account 31]` | Mở Desktop cho tài khoản đã nhập và đang bật |
+| `test capture --account 31 --link LINK [--confirm-visible]` | Mở tin có sẵn, sau đó chạy lại với cờ xác nhận để chụp |
+| `test report --image anh.png --confirm` | Gửi báo cáo thử, lặp `--image` cho album |
+| `test capture-report --account 31 --link LINK --confirm-visible --confirm` | Chụp cửa sổ đã đối chiếu và gửi ảnh khi chụp thành công |
 | `status`, `doctor` | Trạng thái dữ liệu và chẩn đoán runtime |
 | `preview > plan.json` | Xuất bản xem trước JSON, không gọi Telegram |
 | `approve plan.json --confirm` | Duyệt kế hoạch sau khi đối chiếu lại với dữ liệu hiện tại |
@@ -111,6 +126,6 @@ Mở **Lịch sử**, lọc theo ngày, ID lượt hoặc từ khóa rồi chọ
 ## Phạm vi kiểm chứng và giới hạn
 
 - Test mặc định sử dụng SQLite tạm và mock Telegram. Chưa thử tài khoản Telegram thật, đăng nhập QR/2FA qua mạng, join nhóm, quyền Telegram ngoài thực tế, gửi media/album, URL bài riêng tư hay FloodWait thật.
-- Chưa có adapter tự định tuyến và xác minh profile Telegram Desktop hoặc tự chụp trên Win32, X11 và Wayland/Umbriel. Chế độ Desktop hiện dùng ảnh gắn thủ công và biên nhận có nhãn. Ảnh tổng hợp là montage từ ảnh đã lưu.
+- Chế độ chụp production dùng ảnh gắn thủ công và biên nhận có nhãn. Chế độ test có adapter Win32/X11 sau khi người dùng đối chiếu bài, cần xác minh thêm với cửa sổ Telegram thật. Wayland/Umbriel dùng ảnh gắn thủ công. Ảnh tổng hợp là montage từ ảnh đã lưu.
 - Hạn chế hiện tại gồm chưa có webhook, OS credential store, giới hạn nội dung tự động theo từng nhóm, và đối soát bài đăng có media. Chính sách hạn mức, quyền, intent trước gửi và chống tự gửi lại đã có trong lõi.
 - Kiểm tra kết quả thực tế của từng target trong báo cáo bàn giao hoặc tab Actions. Gói Linux tạo trong Codex Cloud có thể yêu cầu glibc mới hơn gói từ runner Ubuntu 22.04.

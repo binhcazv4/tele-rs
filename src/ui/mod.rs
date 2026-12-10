@@ -124,6 +124,15 @@ struct App {
     accounts_marked: std::collections::BTreeSet<i64>,
     selection_anchor: Option<(db::List, i64)>,
     api_open: bool,
+    desktop_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    desktop_count: (usize, usize),
+    desktop_statuses: Vec<platform::desktop::Status>,
+    test_account: Option<i64>,
+    test_link: String,
+    test_images: Vec<PathBuf>,
+    test_note: String,
+    test_confirm: bool,
+    test_capture: Option<core::independent::Captured>,
     saved_ui: UiState,
     confirm: bool,
     new_cycle: bool,
@@ -219,7 +228,11 @@ impl App {
                     if fs::metadata(&path).ok()?.len() > 32 * 1024 * 1024 {
                         return None;
                     }
-                    let image = image::open(&path).ok()?.thumbnail(96, 96).into_rgba8();
+                    let path = Path::new(&path);
+                    let test = path.file_name().is_some_and(|name| name == "window.png")
+                        && path.components().any(|part| part.as_os_str() == "captures");
+                    let limit = if test { 720 } else { 96 };
+                    let image = image::open(path).ok()?.thumbnail(limit, limit).into_rgba8();
                     Some(egui::ColorImage::from_rgba_unmultiplied(
                         [image.width() as usize, image.height() as usize],
                         image.as_raw(),
@@ -303,6 +316,15 @@ impl App {
             accounts_marked: Default::default(),
             selection_anchor: None,
             api_open: false,
+            desktop_cancel: None,
+            desktop_count: (0, 0),
+            desktop_statuses: Vec::new(),
+            test_account: None,
+            test_link: String::new(),
+            test_images: Vec::new(),
+            test_note: String::new(),
+            test_confirm: false,
+            test_capture: None,
             saved_ui,
             confirm: false,
             new_cycle: false,
@@ -428,8 +450,183 @@ impl App {
             let _ = self.avatar_request.send(file.to_owned());
         }
     }
+    fn launch_desktop(&mut self, account: Option<i64>) {
+        if self.desktop_cancel.is_none() && self.save_pending() {
+            let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            if self.tx.send(Task::Desktop(account, cancel.clone())).is_ok() {
+                self.desktop_cancel = Some(cancel);
+                self.desktop_statuses.clear();
+                self.desktop_count = (0, 0);
+                self.note = "Đang mở profile Telegram Desktop…".into();
+            }
+        }
+    }
+
+    fn desktop_actions(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(
+                    self.desktop_cancel.is_none(),
+                    egui::Button::new("▣ Mở tất cả cửa sổ"),
+                )
+                .clicked()
+            {
+                self.launch_desktop(None);
+            }
+            if ui
+                .add_enabled(
+                    self.desktop_cancel.is_none() && self.account.is_some(),
+                    egui::Button::new("Mở tài khoản đã chọn"),
+                )
+                .clicked()
+            {
+                self.launch_desktop(self.account);
+            }
+            if let Some(cancel) = &self.desktop_cancel
+                && ui.small_button("Hủy phần đang chờ").clicked()
+            {
+                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+        if self.desktop_cancel.is_some() || self.desktop_count.1 > 0 {
+            ui.label(format!(
+                "Desktop · {}/{}",
+                self.desktop_count.0, self.desktop_count.1
+            ));
+            for item in self.desktop_statuses.clone() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("{} · {}", item.name, item.detail));
+                    if item.state == "failed"
+                        && ui
+                            .add_enabled(
+                                self.desktop_cancel.is_none(),
+                                egui::Button::new("Thử lại"),
+                            )
+                            .clicked()
+                    {
+                        self.launch_desktop(Some(item.account));
+                    }
+                });
+            }
+        }
+    }
+
+    fn capture_test_ui(&mut self, ui: &mut egui::Ui) {
+        let accounts = db::accounts(&self.db).unwrap_or_default();
+        egui::ComboBox::from_id_salt("test-capture-account")
+            .selected_text(
+                accounts
+                    .iter()
+                    .find(|a| Some(a.id) == self.test_account)
+                    .map_or("Chọn profile nguồn", |a| a.title.as_str()),
+            )
+            .show_ui(ui, |ui| {
+                for account in accounts.iter().filter(|a| a.enabled) {
+                    if ui
+                        .selectable_value(&mut self.test_account, Some(account.id), &account.title)
+                        .changed()
+                    {
+                        self.test_capture = None;
+                    }
+                }
+            });
+        if components::input(ui, &mut self.test_link, "Link tin nhắn Telegram đã có").changed()
+        {
+            self.test_capture = None;
+        }
+        ui.horizontal_wrapped(|ui| {
+            let enabled = self.test_account.is_some() && !self.test_link.trim().is_empty();
+            for (label, confirmed) in [
+                ("Mở bài trong Desktop", false),
+                ("Chụp cửa sổ đã đối chiếu", true),
+            ] {
+                if ui.add_enabled(enabled, egui::Button::new(label)).clicked()
+                    && let Some(account) = self.test_account
+                    && self.save_pending()
+                {
+                    self.test_capture = None;
+                    self.task(Task::CaptureTest(
+                        account,
+                        self.test_link.clone(),
+                        confirmed,
+                    ));
+                }
+            }
+        });
+        ui.label(format!("Backend · {}", platform::desktop::capability()));
+        if let Some(result) = self.test_capture.clone() {
+            ui.label(format!(
+                "{} × {} · {} byte · {}",
+                result.width, result.height, result.bytes, result.time
+            ));
+            let path = result.path.to_string_lossy().into_owned();
+            if let Some(Some(texture)) = self.avatars.get(&path) {
+                let dimensions = texture.size_vec2();
+                let width = dimensions.x.min(ui.available_width());
+                ui.image((texture.id(), dimensions * (width / dimensions.x)));
+            } else {
+                self.avatar(ui, &path);
+            }
+            if ui.small_button("Mở PNG đã chụp").clicked() {
+                self.outcome(platform::open(&result.path), "Đã mở ảnh thử");
+            }
+        }
+    }
+
+    fn report_test_ui(&mut self, ui: &mut egui::Ui) {
+        let target = report::target(&self.db).ok().flatten();
+        ui.label(
+            target
+                .as_ref()
+                .and_then(|value| value["title"].as_str())
+                .unwrap_or("Chưa chọn nhóm nhận"),
+        );
+        components::input(ui, &mut self.test_note, "Nội dung thử tùy chọn");
+        if ui.button("Chọn ảnh thử…").clicked() {
+            self.pick(Pick::TestImages, ui.ctx());
+        }
+        if !self.test_images.is_empty() {
+            ui.label(format!("{} ảnh đã chọn", self.test_images.len()));
+            if ui.small_button("Bỏ ảnh").clicked() {
+                self.test_images.clear();
+            }
+        }
+        ui.checkbox(
+            &mut self.test_confirm,
+            "Tôi xác nhận gửi tin [TEST] đến nhóm báo cáo trên",
+        );
+        let enabled = self.test_confirm && target.is_some();
+        if ui
+            .add_enabled(enabled, egui::Button::new("Test báo cáo"))
+            .clicked()
+            && self.save_pending()
+        {
+            self.test_confirm = false;
+            self.task(Task::TestReport(
+                self.test_images.clone(),
+                self.test_note.clone(),
+            ));
+        }
+        if ui
+            .add_enabled(
+                enabled && self.test_capture.is_some(),
+                egui::Button::new("Test chụp + báo cáo"),
+            )
+            .clicked()
+            && self.save_pending()
+            && let Some(capture) = &self.test_capture
+        {
+            self.test_confirm = false;
+            self.task(Task::TestReport(
+                vec![capture.path.clone()],
+                self.test_note.clone(),
+            ));
+        }
+    }
+
     fn accounts(&mut self, ui: &mut egui::Ui) {
         ui.separator();
+        self.desktop_actions(ui);
         ui.label(RichText::new("Profile đăng bài").strong());
         if components::path(ui, &mut self.profiles_dir, "Thư mục cha chứa profile") {
             self.pick(Pick::Profiles, ui.ctx());
@@ -1378,6 +1575,9 @@ impl App {
         }
     }
     fn capture(&mut self, ui: &mut egui::Ui) {
+        ui.collapsing("Nâng cao · Test chụp ảnh", |ui| {
+            self.capture_test_ui(ui)
+        });
         ui.checkbox(&mut self.cfg.capture.enabled, "Tạo bằng chứng sau khi đăng");
         ui.radio_value(
             &mut self.cfg.capture.mode,
@@ -1585,6 +1785,7 @@ impl App {
             }
             Pick::Import => self.import = text,
             Pick::ReportDir => self.cfg.report.output_directory = text,
+            Pick::TestImages => self.test_images = paths.into_iter().take(10).collect(),
             Pick::Media => {
                 for path in paths {
                     let value = path.to_string_lossy().into_owned();
@@ -1852,6 +2053,7 @@ impl App {
             "Nhật ký hệ thống",
             "Chẩn đoán worker",
             "Kiểm tra cập nhật",
+            "Mở tất cả cửa sổ Telegram",
         ];
         let mut chosen = None;
         if let Some(query) = self.palette.as_mut() {
@@ -1904,6 +2106,10 @@ impl App {
                 15 => self.logs = true,
                 16 => self.task(Task::Diagnose),
                 17 => self.task(Task::Updates),
+                18 => {
+                    self.select(0);
+                    self.launch_desktop(None);
+                }
                 _ => (),
             }
         }
@@ -2029,6 +2235,7 @@ impl App {
     }
 
     fn report(&mut self, ui: &mut egui::Ui) {
+        ui.collapsing("Nâng cao · Test báo cáo", |ui| self.report_test_ui(ui));
         let identity = report::identity(&self.db).ok().flatten();
         let target = report::target(&self.db).ok().flatten();
         ui.add_enabled(
@@ -2290,6 +2497,25 @@ impl eframe::App for App {
         while let Ok(message) = self.rx.try_recv() {
             self.refreshed = None;
             match message {
+                Reply::DesktopProgress(done, total, status) => {
+                    self.desktop_count = (done, total);
+                    self.desktop_statuses.push(status);
+                }
+                Reply::DesktopDone => {
+                    self.desktop_cancel = None;
+                    self.note = if self.desktop_count.1 == 0 {
+                        "Không có tài khoản đang bật để mở".into()
+                    } else {
+                        format!(
+                            "Đã xử lý {}/{} profile",
+                            self.desktop_count.0, self.desktop_count.1
+                        )
+                    };
+                }
+                Reply::CaptureTest(capture) => {
+                    self.note = "Đã lưu ảnh cửa sổ thử".into();
+                    self.test_capture = Some(capture);
+                }
                 Reply::Started => self.note = "Đang gửi lượt đã duyệt…".into(),
                 Reply::Preview(review) => {
                     self.note = "Đã tạo bản xem trước".into();

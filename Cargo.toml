@@ -1,7 +1,8 @@
 [package]
 name = "bg_pr3a"
-version = "2.1.0"
+version = "2.1.1"
 edition = "2024"
+default-run = "bg_pr3a"
 rust-version = "1.88"
 
 [dependencies]
@@ -36,3 +37,11 @@ tokio = { version = "1", features = ["rt", "net", "time"] }
 
 [target.'cfg(windows)'.dependencies]
 tray-icon = { version = "0.21.3", default-features = false }
+
+[[bin]]
+name = "bg_pr3a"
+path = "src/main.rs"
+
+[[bin]]
+name = "bg_pr3a-cli"
+path = "src/bin/cli.rs"

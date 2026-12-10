@@ -4,6 +4,7 @@ mod config;
 mod content;
 pub mod daily;
 mod execution;
+pub mod independent;
 mod logs;
 mod profiles;
 pub mod report;

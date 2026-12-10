@@ -5,6 +5,8 @@ import os
 import json
 from pathlib import Path
 import shutil
+import sqlite3
+import struct
 import subprocess
 import sys
 import tarfile
@@ -29,10 +31,36 @@ def sha256(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
+def pe_subsystem(path):
+    binary = path.read_bytes()
+    offset = struct.unpack_from("<I", binary, 0x3C)[0]
+    if binary[:2] != b"MZ" or binary[offset:offset + 4] != b"PE\0\0":
+        raise ValueError(f"{path.name} is not a Windows executable")
+    return struct.unpack_from("<H", binary, offset + 24 + 68)[0]
+
+
+def session_fixture(path, version):
+    with sqlite3.connect(path) as db:
+        db.executescript(f"""
+            CREATE TABLE version(version INTEGER PRIMARY KEY);
+            INSERT INTO version VALUES ({version});
+            CREATE TABLE sessions(dc_id INTEGER PRIMARY KEY, server_address TEXT, port INTEGER,
+                auth_key BLOB, takeout_id INTEGER);
+            CREATE TABLE entities(id INTEGER);
+            CREATE TABLE sent_files(id INTEGER);
+            CREATE TABLE update_state(id INTEGER);
+            INSERT INTO sessions VALUES (2,'127.0.0.1',443,randomblob(256),NULL);
+        """)
+        if version == 8:
+            db.execute("ALTER TABLE sessions ADD COLUMN tmp_auth_key BLOB")
+    db.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--platform", choices=CPYTHON, required=True)
     parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--cli-binary", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--python-archive", type=Path)
     parser.add_argument("--wheelhouse", type=Path)
@@ -72,7 +100,10 @@ def main():
             (ROOT / "worker/requirements.lock", "worker/requirements.lock"),
         ):
             shutil.copy2(source, bundle / target_name)
-        if not windows:
+        if windows:
+            cli = args.cli_binary or args.binary.with_name("bg_pr3a-cli.exe")
+            shutil.copy2(cli, bundle / "BG_PR3A-cli.exe")
+        else:
             shutil.copy2(ROOT / "assets/bg_pr3a.desktop", bundle / "bg_pr3a.desktop")
         command = [sys.executable, "-m", "pip", "install", "--no-build-isolation", "--no-compile",
                    "--no-deps", "--require-hashes", "--target", str(worker / "vendor"),
@@ -90,12 +121,26 @@ def main():
         else:
             shutil.unpack_archive(output, extracted, filter="data")
         installed = extracted / name
-        check = subprocess.run([str(installed / exe), "--data-dir", str(work / "smoke-db"), "doctor"],
+        check = subprocess.run([str(installed / ("BG_PR3A-cli.exe" if windows else exe)), "--data-dir", str(work / "smoke-db"), "doctor"],
                                check=True, cwd=work, env=check_env, capture_output=True, text=True, encoding="utf-8")
         runtime = json.loads(check.stdout)["worker"]["Ok"]
         assert runtime["python"] == "3.12.12" and runtime["version"] == "1.45.0"
         assert runtime["vendor"] and runtime["session_schema"] == 8
         print(f"{name}: CPython {runtime['python']}, Telethon {runtime['version']}, schema {runtime['session_schema']}")
+        if windows:
+            assert pe_subsystem(installed / exe) == 2, "GUI needs Windows subsystem"
+            assert pe_subsystem(installed / "BG_PR3A-cli.exe") == 3, "CLI needs console subsystem"
+            assert runtime["console"] is False, "Python worker opened a console"
+        for schema in (7, 8):
+            source = work / f"Phiên {schema} #100%.session"
+            session_fixture(source, schema)
+            before = sha256(source)
+            cli = installed / ("BG_PR3A-cli.exe" if windows else exe)
+            response = subprocess.run([str(cli), "--data-dir", str(work / "smoke-db"), "doctor",
+                                       "--session", str(source)], cwd=work, env=check_env, check=True,
+                                      capture_output=True, text=True, encoding="utf-8")
+            assert json.loads(response.stdout)["worker"]["Ok"]["session_probe"]["valid"]
+            assert before == sha256(source), "Session probe changed its source"
         python = installed / ("runtime/python.exe" if windows else "runtime/bin/python3")
         fixture = installed / "worker/test_worker.py"
         shutil.copy2(ROOT / "worker/test_worker.py", fixture)

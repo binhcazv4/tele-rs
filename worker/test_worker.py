@@ -95,6 +95,29 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             message.sender_id = 8
             self.assertEqual(await self.service.dispatch(request), {})
 
+    def test_windows_sqlite_uri_preserves_segments(self):
+        from urllib.parse import unquote
+        standard = r"C:\Kiểm tra\Phiên 100% # 7.session"
+        uri = worker.readonly_session_uri(standard, windows=True)
+        self.assertEqual(uri, worker.readonly_session_uri("\\\\?\\" + standard, windows=True))
+        self.assertTrue(uri.startswith("file:///C:/"))
+        self.assertTrue(uri.endswith("?mode=ro"))
+        self.assertIn("Phiên 100% # 7.session", unquote(uri))
+        self.assertIn("%3F", worker.readonly_session_uri("C:/path?name.session", windows=True))
+        for path in (r"\\server\share\example.session", r"\\?\UNC\server\share\example.session", r"\\.\C:\foo"):
+            with self.assertRaisesRegex(worker.WorkerError, "^session_path_namespace$"):
+                worker.readonly_session_uri(path, windows=True)
+        with self.assertRaisesRegex(worker.WorkerError, "^session_path_long$"):
+            worker.readonly_session_uri("C:/" + "a" * 265, windows=True)
+
+    def test_missing_source_never_creates_sqlite(self):
+        source = Path(self.directory.name) / "missing #.session"
+        copy = source.with_name("copy.session")
+        with self.assertRaisesRegex(worker.WorkerError, "^session_missing$"):
+            worker.clone_session(source, copy)
+        self.assertFalse(source.exists())
+        self.assertFalse(copy.exists())
+
     def test_sqlite_clone_does_not_modify_original(self):
         from telethon.sessions import SQLiteSession
         from contextlib import closing
@@ -118,7 +141,13 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
                     key = conn.execute("SELECT auth_key FROM sessions").fetchone()[0]
                     conn.commit()
                 before = source.read_bytes()
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    list(pool.map(lambda _: worker.clone_session(source, destination), range(4)))
+                original_copy = destination.read_bytes()
                 worker.clone_session(source, destination)
+                self.assertEqual(original_copy, destination.read_bytes())
+                self.assertEqual(list(destination.parent.glob(".publisher-*.tmp")), [])
                 with closing(SQLiteSession(str(destination))) as session:
                     self.assertEqual(session.auth_key.key, key)
                 self.assertEqual(before, source.read_bytes())
