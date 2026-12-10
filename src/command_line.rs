@@ -43,7 +43,9 @@ enum Action {
     Resume,
     Stop,
     Capture {
-        intent: i64,
+        intent: Option<i64>,
+        #[command(subcommand)]
+        action: Option<CaptureAction>,
         #[arg(long)]
         attach: Option<PathBuf>,
         #[arg(long)]
@@ -80,6 +82,16 @@ enum Action {
         #[arg(long)]
         session: Option<PathBuf>,
     },
+    ArrangeWindows {
+        #[arg(long)]
+        account: Vec<i64>,
+    },
+    CloseWindows {
+        #[arg(long)]
+        confirm: bool,
+    },
+    #[command(subcommand)]
+    Run(RunAction),
     OpenWindows {
         #[arg(long)]
         account: Option<i64>,
@@ -92,6 +104,24 @@ enum Action {
     },
     #[command(subcommand)]
     Report(ReportAction),
+}
+#[derive(Subcommand)]
+enum CaptureAction {
+    Compose { run: i64 },
+}
+#[derive(Subcommand)]
+enum RunAction {
+    Prepare,
+    Status {
+        run: i64,
+    },
+    Step {
+        run: i64,
+        step: core::workflow::Step,
+    },
+    Continue {
+        run: i64,
+    },
 }
 #[derive(Subcommand)]
 enum ReportAction {
@@ -291,7 +321,7 @@ fn run_cli() -> Result<()> {
             let mut worker = Worker::start(&root, &cfg)?;
             let approved_run = match approved_run {
                 Some(id) => id,
-                None => core::daily::prepare(&mut db, &cfg)?,
+                None => core::workflow::prepare(&mut db, &cfg)?,
             };
             core::run(&root, &mut db, &cfg, &mut worker, approved_run)?;
             let (_, state) = db::plan(&db, approved_run)?;
@@ -311,10 +341,19 @@ fn run_cli() -> Result<()> {
         Action::Resume => output(&json!({"affected":db::control(&db,"go")?}))?,
         Action::Stop => output(&json!({"affected":db::control(&db,"stop")?}))?,
         Action::Capture {
+            action: Some(CaptureAction::Compose { run }),
+            ..
+        } => {
+            let _lock = core::lock(&root)?;
+            output(&core::workflow::compose_run(&root, &db, &cfg, run)?)?;
+        }
+        Action::Capture {
+            action: None,
             intent,
             attach,
             confirm,
         } => {
+            let intent = intent.ok_or("Cần ID bài")?;
             let path = if let Some(path) = attach {
                 if !confirm {
                     return Err("Cần đối chiếu ảnh với nhóm và tin nhắn, rồi dùng --confirm".into());
@@ -343,13 +382,63 @@ fn run_cli() -> Result<()> {
                 println!("{line}");
             }
         }
+        Action::Run(action) => {
+            let _lock = core::lock(&root)?;
+            db::recover(&mut db)?;
+            use core::workflow;
+            match action {
+                RunAction::Prepare => output(&json!({"run":workflow::prepare(&mut db,&cfg)?}))?,
+                RunAction::Status { run } => output(&workflow::status(&db, run)?)?,
+                RunAction::Step { run, step } => {
+                    let mut worker = Worker::start(&root, &cfg)?;
+                    output(&workflow::advance(
+                        &root,
+                        &mut db,
+                        &cfg,
+                        &mut worker,
+                        run,
+                        Some(step),
+                    )?)?;
+                }
+                RunAction::Continue { run } => {
+                    let mut worker = Worker::start(&root, &cfg)?;
+                    output(&workflow::advance(
+                        &root,
+                        &mut db,
+                        &cfg,
+                        &mut worker,
+                        run,
+                        None,
+                    )?)?;
+                }
+            }
+        }
+        Action::ArrangeWindows { account } => output(&platform::desktop::manage(
+            &root,
+            &db,
+            &cfg,
+            &account,
+            platform::desktop::Operation::Arrange,
+        )?)?,
+        Action::CloseWindows { confirm } => {
+            if !confirm {
+                return Err("Cần --confirm để đóng các cửa sổ đã nhận diện".into());
+            }
+            output(&platform::desktop::manage(
+                &root,
+                &db,
+                &cfg,
+                &[],
+                platform::desktop::Operation::Close,
+            )?)?;
+        }
         Action::OpenWindows { account } => {
             let mut statuses = Vec::new();
             platform::desktop::batch(
                 &root,
                 &db,
                 &cfg,
-                account,
+                account.as_slice(),
                 || false,
                 |_, _, status| statuses.push(status),
             )?;

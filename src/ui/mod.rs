@@ -124,6 +124,9 @@ struct App {
     accounts_marked: std::collections::BTreeSet<i64>,
     selection_anchor: Option<(db::List, i64)>,
     api_open: bool,
+    desktop_monitors: Vec<platform::desktop::Monitor>,
+    manual_run: Option<i64>,
+    close_desktop_confirm: bool,
     desktop_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     desktop_count: (usize, usize),
     desktop_statuses: Vec<platform::desktop::Status>,
@@ -193,6 +196,14 @@ impl App {
             &mut style.visuals.widgets.active,
         ] {
             visuals.corner_radius = egui::CornerRadius::same(5);
+        }
+        for (widget, width) in [
+            (&mut style.visuals.widgets.inactive, 1.5),
+            (&mut style.visuals.widgets.hovered, 2.),
+            (&mut style.visuals.widgets.active, 2.),
+            (&mut style.visuals.widgets.noninteractive, 1.5),
+        ] {
+            widget.bg_stroke = egui::Stroke::new(width, bento::BORDER);
         }
         style.visuals.override_text_color = Some(Color32::from_gray(242));
         style.visuals.selection.bg_fill = Color32::from_rgb(45, 105, 86);
@@ -316,6 +327,9 @@ impl App {
             accounts_marked: Default::default(),
             selection_anchor: None,
             api_open: false,
+            desktop_monitors: Vec::new(),
+            manual_run: None,
+            close_desktop_confirm: false,
             desktop_cancel: None,
             desktop_count: (0, 0),
             desktop_statuses: Vec::new(),
@@ -451,9 +465,17 @@ impl App {
         }
     }
     fn launch_desktop(&mut self, account: Option<i64>) {
+        self.launch_desktop_ids(account.into_iter().collect());
+    }
+
+    fn launch_desktop_ids(&mut self, selected: Vec<i64>) {
         if self.desktop_cancel.is_none() && self.save_pending() {
             let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            if self.tx.send(Task::Desktop(account, cancel.clone())).is_ok() {
+            if self
+                .tx
+                .send(Task::Desktop(selected, cancel.clone()))
+                .is_ok()
+            {
                 self.desktop_cancel = Some(cancel);
                 self.desktop_statuses.clear();
                 self.desktop_count = (0, 0);
@@ -475,12 +497,18 @@ impl App {
             }
             if ui
                 .add_enabled(
-                    self.desktop_cancel.is_none() && self.account.is_some(),
+                    self.desktop_cancel.is_none()
+                        && (self.account.is_some() || !self.accounts_marked.is_empty()),
                     egui::Button::new("Mở tài khoản đã chọn"),
                 )
                 .clicked()
             {
-                self.launch_desktop(self.account);
+                let selected = if self.accounts_marked.is_empty() {
+                    self.account.into_iter().collect()
+                } else {
+                    self.accounts_marked.iter().copied().collect()
+                };
+                self.launch_desktop_ids(selected);
             }
             if let Some(cancel) = &self.desktop_cancel
                 && ui.small_button("Hủy phần đang chờ").clicked()
@@ -488,6 +516,42 @@ impl App {
                 cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             }
         });
+        let enabled =
+            crate::platform::desktop::capability() != "manual" && self.desktop_cancel.is_none();
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(enabled, egui::Button::new("Sắp xếp lại"))
+                .clicked()
+                && self.save_pending()
+            {
+                self.desktop_statuses.clear();
+                self.task(Task::ManageDesktop(
+                    Vec::new(),
+                    platform::desktop::Operation::Arrange,
+                ));
+            }
+            if ui
+                .add_enabled(enabled, egui::Button::new("Đóng cửa sổ profile"))
+                .clicked()
+            {
+                self.close_desktop_confirm = !self.close_desktop_confirm;
+            }
+        });
+        if self.close_desktop_confirm {
+            ui.label("Gửi yêu cầu đóng đến các cửa sổ đã nhận diện, kể cả profile đã tắt.");
+            if ui
+                .add_enabled(enabled, egui::Button::new("Xác nhận đóng"))
+                .clicked()
+            {
+                self.close_desktop_confirm = false;
+                self.desktop_statuses.clear();
+                self.task(Task::ManageDesktop(
+                    Vec::new(),
+                    platform::desktop::Operation::Close,
+                ));
+            }
+        }
+        self.layout_picker(ui);
         if self.desktop_cancel.is_some() || self.desktop_count.1 > 0 {
             ui.label(format!(
                 "Desktop · {}/{}",
@@ -509,6 +573,138 @@ impl App {
                 });
             }
         }
+    }
+
+    fn layout_picker(&mut self, ui: &mut egui::Ui) {
+        use core::layout::{self, Layout};
+        ui.collapsing("Bố cục cửa sổ", |ui| {
+            let wm = &mut self.cfg.window_management;
+            let count = db::accounts(&self.db)
+                .map(|accounts| accounts.iter().filter(|a| a.enabled).count())
+                .unwrap_or(0)
+                .min(40);
+            egui::ComboBox::from_id_salt("desktop-layout")
+                .selected_text(format!("{:?}", wm.layout))
+                .show_ui(ui, |ui| {
+                    for (layout, label) in [
+                        (Layout::Auto, "Tự động"),
+                        (Layout::TwoThree, "2 trên · 3 dưới"),
+                        (Layout::ThreeTwo, "3 trên · 2 dưới"),
+                        (Layout::Grid, "Lưới"),
+                        (Layout::Horizontal, "Hàng ngang"),
+                        (Layout::Vertical, "Hàng dọc"),
+                        (Layout::MainSecondary, "Chính và phụ"),
+                        (Layout::Cascade, "Xếp lớp"),
+                        (Layout::Custom, "Tự chọn"),
+                    ] {
+                        ui.selectable_value(&mut wm.layout, layout, label);
+                    }
+                });
+            ui.checkbox(&mut wm.auto_arrange, "Tự sắp xếp khi mở tất cả");
+            ui.add(
+                egui::DragValue::new(&mut wm.gap_logical_px)
+                    .range(0..=100)
+                    .prefix("Khoảng cách "),
+            );
+            ui.horizontal_wrapped(|ui| {
+                egui::ComboBox::from_id_salt("desktop-monitor")
+                    .selected_text(&wm.monitor)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut wm.monitor, "current".into(), "Màn hình hiện tại");
+                        for monitor in &self.desktop_monitors {
+                            ui.selectable_value(
+                                &mut wm.monitor,
+                                monitor.name.clone(),
+                                format!(
+                                    "{} · {}×{}",
+                                    monitor.name, monitor.area.width, monitor.area.height
+                                ),
+                            );
+                        }
+                    });
+                if ui.small_button("Lấy danh sách màn hình").clicked() {
+                    let _ = self.tx.send(Task::MonitorList);
+                }
+            });
+            if wm.layout == Layout::Custom
+                && count > 0
+                && ui.button("Tạo bố cục từ lưới").clicked()
+                && let Ok(slots) = layout::slots(Layout::Grid, count, &[])
+            {
+                wm.custom_name = "Bố cục cá nhân".into();
+                wm.custom_layouts
+                    .retain(|preset| preset.name != wm.custom_name);
+                wm.custom_layouts.push(layout::CustomLayout {
+                    name: wm.custom_name.clone(),
+                    slots,
+                });
+            }
+            let selected = wm
+                .custom_layouts
+                .iter_mut()
+                .find(|x| x.name == wm.custom_name);
+            let mut slots = layout::slots(
+                wm.layout,
+                count,
+                selected.as_ref().map_or(&[][..], |x| x.slots.as_slice()),
+            )
+            .unwrap_or_default();
+            let (rect, _) = ui
+                .allocate_exact_size(egui::vec2(ui.available_width(), 130.), egui::Sense::hover());
+            ui.painter().rect_stroke(
+                rect,
+                3.,
+                egui::Stroke::new(1.5, bento::BORDER),
+                egui::StrokeKind::Inside,
+            );
+            for (index, slot) in slots.iter_mut().enumerate() {
+                let cell = egui::Rect::from_min_size(
+                    rect.min + egui::vec2(slot.x * rect.width(), slot.y * rect.height()),
+                    egui::vec2(slot.w * rect.width(), slot.h * rect.height()),
+                )
+                .shrink(2.);
+                ui.painter().rect_filled(cell, 3., bento::BORDER);
+                ui.painter().text(
+                    cell.center(),
+                    egui::Align2::CENTER_CENTER,
+                    index + 1,
+                    egui::FontId::proportional(11.),
+                    bento::ACCENT,
+                );
+                if wm.layout == Layout::Custom {
+                    let corner = egui::Rect::from_min_size(
+                        cell.max - egui::vec2(11., 11.),
+                        egui::vec2(11., 11.),
+                    );
+                    ui.painter().rect_filled(corner, 2., bento::ACCENT);
+                    let movement = ui.interact(
+                        cell,
+                        ui.id().with(("move-slot", index)),
+                        egui::Sense::drag(),
+                    );
+                    let resize = ui.interact(
+                        corner,
+                        ui.id().with(("resize-slot", index)),
+                        egui::Sense::drag(),
+                    );
+                    if resize.dragged() {
+                        let delta = resize.drag_motion();
+                        slot.w = (slot.w + delta.x / rect.width()).clamp(0.06, 1. - slot.x);
+                        slot.h = (slot.h + delta.y / rect.height()).clamp(0.06, 1. - slot.y);
+                    } else if movement.dragged() {
+                        let delta = movement.drag_motion();
+                        slot.x = (slot.x + delta.x / rect.width()).clamp(0., 1. - slot.w);
+                        slot.y = (slot.y + delta.y / rect.height()).clamp(0., 1. - slot.h);
+                    }
+                }
+            }
+            if wm.layout == Layout::Custom
+                && let Some(preset) = selected
+                && preset.slots.len() == slots.len()
+            {
+                preset.slots = slots;
+            }
+        });
     }
 
     fn capture_test_ui(&mut self, ui: &mut egui::Ui) {
@@ -676,9 +872,15 @@ impl App {
                     ui.label(exe.display().to_string());
                 }
             });
+        let accounts = db::accounts(&self.db).unwrap_or_default();
         let pending = self
             .profiles
             .iter()
+            .filter(|profile| {
+                !accounts.iter().any(|account| {
+                    Path::new(&account.source).parent() == Some(profile.directory.as_path())
+                })
+            })
             .map(|p| {
                 (
                     p.directory
@@ -705,7 +907,6 @@ impl App {
                 }
             });
         }
-        let accounts = db::accounts(&self.db).unwrap_or_default();
         let order: Vec<_> = accounts.iter().map(|row| row.id).collect();
         self.list_actions(ui, db::List::Accounts, true);
         egui::ScrollArea::vertical()
@@ -1581,7 +1782,7 @@ impl App {
         ui.checkbox(&mut self.cfg.capture.enabled, "Tạo bằng chứng sau khi đăng");
         ui.radio_value(
             &mut self.cfg.capture.mode,
-            core::CaptureMode::DesktopWhenSupported,
+            core::CaptureMode::IndividualComposite,
             "Ảnh Telegram Desktop khi khả dụng",
         );
         ui.radio_value(
@@ -1589,6 +1790,65 @@ impl App {
             core::CaptureMode::Receipt,
             "Biên nhận PNG từ metadata",
         );
+        ui.radio_value(
+            &mut self.cfg.capture.mode,
+            core::CaptureMode::ScreenLayout,
+            "Chụp chung màn hình",
+        );
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut self.cfg.capture.auto_open, "Mở profile khi cần");
+            ui.checkbox(
+                &mut self.cfg.capture.restore_window_geometry,
+                "Khôi phục hình học",
+            );
+            ui.checkbox(
+                &mut self.cfg.capture.close_auto_opened_after_run,
+                "Đóng cửa sổ do lượt mở",
+            );
+            ui.checkbox(&mut self.cfg.capture.save_individual, "Giữ ảnh riêng");
+            ui.checkbox(&mut self.cfg.capture.save_combined, "Lưu ảnh ghép");
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                egui::DragValue::new(&mut self.cfg.capture.width_px)
+                    .range(160..=4096)
+                    .suffix(" px rộng"),
+            );
+            ui.add(
+                egui::DragValue::new(&mut self.cfg.capture.height_px)
+                    .range(120..=4096)
+                    .suffix(" px cao"),
+            );
+            for (width, height) in [(900, 700), (720, 720), (1280, 720), (720, 1280)] {
+                if ui.small_button(format!("{width}×{height}")).clicked() {
+                    self.cfg.capture.width_px = width;
+                    self.cfg.capture.height_px = height;
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Ảnh ghép");
+            for (mode, label) in [
+                (core::layout::Layout::TwoThree, "2–3"),
+                (core::layout::Layout::ThreeTwo, "3–2"),
+                (core::layout::Layout::Grid, "Lưới"),
+                (core::layout::Layout::Horizontal, "Ngang"),
+                (core::layout::Layout::Vertical, "Dọc"),
+            ] {
+                ui.selectable_value(&mut self.cfg.capture.composite_layout, mode, label);
+            }
+            ui.add(
+                egui::DragValue::new(&mut self.cfg.capture.composite_gap_px)
+                    .range(0..=256)
+                    .prefix("Gap "),
+            );
+            ui.selectable_value(&mut self.cfg.capture.format, core::ImageFormat::Png, "PNG");
+            ui.selectable_value(
+                &mut self.cfg.capture.format,
+                core::ImageFormat::Jpeg,
+                "JPEG",
+            );
+        });
         ui.label(format!(
             "Nền tảng {} · Có thể gắn ảnh Desktop đã đối chiếu",
             platform::display_server()
@@ -1608,7 +1868,7 @@ impl App {
             "Lọc theo ngày, nhóm hoặc lượt",
         );
         let search = self.capture_filter.to_lowercase();
-        let list=self.db.prepare("SELECT c.intent,c.status,c.path,r.sent,i.run,COALESCE(g.title,'') FROM captures c JOIN publish_results r ON r.intent=c.intent JOIN publish_intents i ON i.id=c.intent LEFT JOIN groups g ON i.peer=g.peer ORDER BY c.intent DESC LIMIT 250")
+        let list=self.db.prepare("SELECT r.intent,COALESCE(c.status,'pending'),COALESCE(c.path,''),r.sent,i.run,COALESCE(g.title,'') FROM publish_results r JOIN publish_intents i ON i.id=r.intent LEFT JOIN captures c ON c.intent=r.intent LEFT JOIN groups g ON i.peer=g.peer ORDER BY r.intent DESC LIMIT 250")
             .and_then(|mut q|q.query_map([],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,i64>(4)?,r.get::<_,String>(5)?)))?.collect::<rusqlite::Result<Vec<_>>>()).unwrap_or_default()
             .into_iter().filter(|(_,_,_,date,run,group)|search.is_empty()||date.contains(&search)||run.to_string()==search||group.to_lowercase().contains(&search)).collect::<Vec<_>>();
         if list.is_empty() {
@@ -1634,10 +1894,11 @@ impl App {
                                 RichText::new(format!(
                                     "{} · {}",
                                     date.get(..10).unwrap_or(date),
-                                    if status == "verified_manual" {
-                                        "Ảnh đã đối chiếu"
-                                    } else {
-                                        "Biên nhận metadata"
+                                    match status.as_str() {
+                                        "verified_manual" | "verified_desktop" =>
+                                            "Ảnh đã đối chiếu",
+                                        "pending" => "Chờ ảnh",
+                                        _ => "Biên nhận metadata",
                                     }
                                 ))
                                 .small()
@@ -1649,7 +1910,7 @@ impl App {
             });
         if let Some((_, _, path, _, _, _)) = list
             .iter()
-            .find(|(id, _, _, _, _, _)| *id == self.capture_id)
+            .find(|(id, _, path, _, _, _)| *id == self.capture_id && !path.is_empty())
         {
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Mở ảnh").clicked() {
@@ -1691,6 +1952,28 @@ impl App {
             &mut self.capture_checked,
             "Đã kiểm tra đúng nhóm, bài và vùng ảnh",
         );
+        ui.horizontal_wrapped(|ui| {
+            let backend = platform::desktop::capability();
+            if ui
+                .add_enabled(
+                    self.capture_id > 0 && backend != "manual",
+                    egui::Button::new("Mở tin đã đăng"),
+                )
+                .clicked()
+            {
+                self.task(Task::PublicationCapture(self.capture_id, false));
+            }
+            if ui
+                .add_enabled(
+                    self.capture_id > 0 && self.capture_checked && backend == "win32_printwindow",
+                    egui::Button::new("Chụp cửa sổ đã đối chiếu"),
+                )
+                .clicked()
+            {
+                self.capture_checked = false;
+                self.task(Task::PublicationCapture(self.capture_id, true));
+            }
+        });
         if ui
             .add_enabled(
                 self.capture_id > 0 && self.capture_checked,
@@ -2456,7 +2739,7 @@ fn button_primary(label: &str) -> egui::Button<'_> {
             .color(Color32::from_rgb(11, 36, 27)),
     )
     .fill(bento::ACCENT)
-    .stroke(egui::Stroke::new(1., bento::ACCENT))
+    .stroke(egui::Stroke::new(2., bento::ACCENT))
 }
 
 impl eframe::App for App {
@@ -2501,6 +2784,7 @@ impl eframe::App for App {
                     self.desktop_count = (done, total);
                     self.desktop_statuses.push(status);
                 }
+                Reply::Monitors(monitors) => self.desktop_monitors = monitors,
                 Reply::DesktopDone => {
                     self.desktop_cancel = None;
                     self.note = if self.desktop_count.1 == 0 {

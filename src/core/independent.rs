@@ -47,34 +47,40 @@ fn target(db: &Connection, cfg: &Config, account: i64, link: &str) -> Result<Tar
         .path_segments()
         .ok_or("Thiếu đường dẫn tin nhắn")?
         .collect::<Vec<_>>();
-    let (peer, group, message) = match segments.as_slice() {
-        ["c", channel, message] => {
+    let valid_name = |name: &str| {
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    let number = |value: &str| {
+        value
+            .parse::<i64>()
+            .ok()
+            .filter(|value| (1..=i32::MAX as i64).contains(value))
+            .ok_or("ID tin/chủ đề không hợp lệ")
+    };
+    let (peer, group, message, topic) = match segments.as_slice() {
+        ["c", channel, rest @ ..] if rest.len() == 1 || rest.len() == 2 => {
             let channel = channel
                 .parse::<i64>()
                 .ok()
                 .filter(|n| (1..1_000_000_000_000).contains(n))
                 .ok_or("ID nhóm riêng không hợp lệ")?;
-            (Some(-1_000_000_000_000 - channel), None, *message)
-        }
-        [username, message]
-            if !username.is_empty()
-                && username
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_') =>
-        {
             (
+                Some(-1_000_000_000_000 - channel),
                 None,
-                Some(format!("https://t.me/{}", username.to_ascii_lowercase())),
-                *message,
+                *rest.last().unwrap(),
+                (rest.len() == 2).then(|| rest[0]),
             )
         }
+        [username, rest @ ..] if valid_name(username) && (rest.len() == 1 || rest.len() == 2) => (
+            None,
+            Some(format!("https://t.me/{}", username.to_ascii_lowercase())),
+            *rest.last().unwrap(),
+            (rest.len() == 2).then(|| rest[0]),
+        ),
         _ => return Err("Link phải trỏ tới một tin nhắn cụ thể".into()),
     };
-    let id = message
-        .parse::<i64>()
-        .ok()
-        .filter(|n| (1..=i32::MAX as i64).contains(n))
-        .ok_or("ID tin không hợp lệ")?;
+    let id = number(message)?;
+    let topic = topic.map(number).transpose()?;
     let title: String = db
         .query_row(
             "SELECT g.title FROM groups g JOIN group_permissions p ON p.group_id=g.id
@@ -85,13 +91,16 @@ fn target(db: &Connection, cfg: &Config, account: i64, link: &str) -> Result<Tar
         .optional()?
         .filter(|title: &String| !title.trim().is_empty())
         .ok_or("Nhóm nguồn chưa được duyệt cho profile này")?;
-    let destination = match peer {
+    let mut destination = match peer {
         Some(peer) => format!(
             "tg://privatepost?channel={}&post={id}",
             -1_000_000_000_000 - peer
         ),
         None => format!("tg://resolve?domain={}&post={id}", segments[0]),
     };
+    if let Some(topic) = topic {
+        destination.push_str(&format!("&thread={topic}"));
+    }
     Ok(Target {
         profile,
         title,
@@ -136,7 +145,7 @@ pub fn capture(
             .prefix("capture-")
             .tempdir_in(&folder)?;
         let path = extent.path().join("window.png");
-        desktop::screenshot(&target.profile, &target.title, &path)?;
+        desktop::screenshot(&target.profile, &target.title, &path, &cfg.capture)?;
         let (width, height, pixels) = core::load_png(&path)?;
         if width < 160
             || height < 120
@@ -173,4 +182,53 @@ pub fn capture(
         event,
     );
     result
+}
+
+pub fn publication(
+    root: &Path,
+    db: &Connection,
+    cfg: &Config,
+    intent: i64,
+    confirmed: bool,
+) -> Result<Option<PathBuf>> {
+    let evidence = core::evidence(db, intent)?;
+    let (plan, _) = crate::database::plan(db, evidence.run)?;
+    let entry = plan
+        .entries
+        .iter()
+        .find(|entry| entry.peer == evidence.peer)
+        .ok_or("Không tìm thấy snapshot của bài")?;
+    if evidence.link.is_empty() {
+        return Err(
+            "Nhóm chưa có deep link đã xác minh; hãy mở bằng profile phù hợp và gắn ảnh thủ công"
+                .into(),
+        );
+    }
+    let mut link = evidence.link.clone();
+    let topic: Option<i64> = db.query_row(
+        "SELECT topic FROM publish_results WHERE intent=?",
+        [intent],
+        |row| row.get(0),
+    )?;
+    if let Some(topic) = topic
+        && let Some((prefix, last)) = link.rsplit_once('/')
+    {
+        link = format!("{prefix}/{topic}/{last}");
+    }
+    if !confirmed {
+        navigate(root, db, cfg, entry.account, &link)?;
+        return Ok(None);
+    }
+    let target = target(db, cfg, entry.account, &link)?;
+    if target.message != evidence.message {
+        return Err("Link không khớp tin nhắn đã xác nhận".into());
+    }
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("window.png");
+    desktop::screenshot(&target.profile, &target.title, &path, &cfg.capture)?;
+    let (w, h, pixels) = core::load_png(&path)?;
+    if w < 160 || h < 120 || !pixels.chunks_exact(3).skip(1).any(|px| px != &pixels[..3]) {
+        return Err("Ảnh không có nội dung hợp lệ".into());
+    }
+    Ok(Some(core::attach(root, db, cfg, intent, &path)?))
 }

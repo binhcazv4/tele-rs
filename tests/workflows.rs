@@ -640,3 +640,143 @@ fn isolated_report_sends_album_and_reconciles_without_production_rows() -> Resul
     assert!(!root.path().join("tests/captures").exists());
     Ok(())
 }
+
+#[test]
+fn composite_preserves_native_pixels_and_centers_short_row() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let cfg = Config::default();
+    let inputs = (0..5)
+        .map(|i| {
+            let path = root.path().join(format!("input-{i}.png"));
+            fs::write(
+                &path,
+                core::png_bytes(900, 700, &vec![(i + 1) as u8; 900 * 700 * 3])?,
+            )?;
+            Ok((i, path))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let out = root.path().join("composite.png");
+    let result = core::compose(&inputs, &out, &cfg.capture)?;
+    assert_eq!((result.width, result.height), (2700, 1400));
+    assert_eq!(result.sources[0].x, 450);
+    assert_eq!(result.sources[2].x, 0);
+    assert_eq!(result.sources[2].y, 700);
+    let image = image::open(out)?.into_rgb8();
+    assert_eq!(image.get_pixel(449, 0).0, [0, 0, 0]);
+    assert_eq!(image.get_pixel(450, 0).0, [1, 1, 1]);
+    assert_eq!(image.get_pixel(2699, 1399).0, [5, 5, 5]);
+    assert!(root.path().join("composite.json").exists());
+    Ok(())
+}
+
+#[test]
+fn workflow_resumes_from_evidence_without_republishing() -> Result<()> {
+    use core::workflow::{self, Step};
+    let root = tempfile::tempdir()?;
+    let cfg = Config::load(root.path())?;
+    let mut db = fixture(root.path())?;
+    let run = db::save_plan(&db, &core::preview(&db, &cfg, Utc::now())?)?;
+    let mut worker = Mock::default();
+    worker
+        .replies
+        .push_back(Ok(json!({"message":901,"link":"https://t.me/teamone/901"})));
+    let steps = workflow::advance(
+        root.path(),
+        &mut db,
+        &cfg,
+        &mut worker,
+        run,
+        Some(Step::Publish),
+    )?;
+    assert!(
+        steps
+            .iter()
+            .any(|s| s.step == Step::Publish && s.state == "complete")
+    );
+    assert_eq!(worker.calls.len(), 1);
+    let result = workflow::advance(
+        root.path(),
+        &mut db,
+        &cfg,
+        &mut worker,
+        run,
+        Some(Step::Capture),
+    )?;
+    assert!(
+        result
+            .iter()
+            .any(|s| s.step == Step::Capture && s.state == "failed")
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM captures", [], |r| r.get::<_, i64>(0))?,
+        0
+    );
+    let intent = db.query_row("SELECT id FROM publish_intents WHERE run=?", [run], |r| {
+        r.get::<_, i64>(0)
+    })?;
+    let image = root.path().join("source.png");
+    fs::write(
+        &image,
+        core::png_bytes(2, 2, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])?,
+    )?;
+    core::attach(root.path(), &db, &cfg, intent, &image)?;
+    drop(db);
+    let mut db = db::connect(root.path())?;
+    let mut changed = cfg.clone();
+    changed.capture.save_combined = false;
+    workflow::advance(root.path(), &mut db, &changed, &mut worker, run, None)?;
+    assert_eq!(db::plan(&db, run)?.1, "completed");
+    assert_eq!(worker.calls.len(), 1);
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM run_artifacts WHERE run=?",
+            [run],
+            |r| r.get::<_, i64>(0)
+        )?,
+        1
+    );
+    workflow::advance(
+        root.path(),
+        &mut db,
+        &changed,
+        &mut worker,
+        run,
+        Some(Step::Compose),
+    )?;
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM run_artifacts WHERE run=?",
+            [run],
+            |r| r.get::<_, i64>(0)
+        )?,
+        2
+    );
+    assert_eq!(worker.calls.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn layouts_reflow_and_validate_custom_geometry() -> Result<()> {
+    use core::layout::{self, Layout, Slot};
+    for count in [0, 1, 2, 5, 12] {
+        let placements = layout::slots(Layout::TwoThree, count, &[])?;
+        assert_eq!(placements.len(), count);
+        assert!(placements.iter().all(|slot| slot.valid()));
+    }
+    assert_eq!(Layout::TwoThree.rows(5), [2, 3]);
+    assert_eq!(Layout::ThreeTwo.rows(5), [3, 2]);
+    assert!(
+        layout::slots(
+            Layout::Custom,
+            2,
+            &[Slot {
+                x: 0.,
+                y: 0.,
+                w: 1.,
+                h: 1.
+            }]
+        )
+        .is_err()
+    );
+    Ok(())
+}

@@ -49,7 +49,7 @@ impl Dashboard {
         let saved = count(
             "SELECT count(*) FROM captures WHERE status IN ('verified_manual','verified_desktop')",
         )?;
-        let expected = count("SELECT count(*) FROM captures")?;
+        let expected = count("SELECT count(*) FROM publish_results")?;
         let sent = count("SELECT count(*) FROM reports WHERE status='sent'")?;
         let reports = count("SELECT count(*) FROM reports")?;
         let last: Option<(i64, String, String)> = db.query_row(
@@ -180,7 +180,7 @@ impl App {
                     egui::Frame::new()
                         .fill(Color32::from_gray(8))
                         .inner_margin(egui::Margin::symmetric(14, 11))
-                        .stroke(egui::Stroke::new(1., bento::BORDER)),
+                        .stroke(egui::Stroke::new(2., bento::BORDER)),
                 )
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
@@ -352,7 +352,13 @@ impl App {
                     }
                 } else if ui
                     .add_enabled_ui(!self.starting && self.metrics.blocker.is_none(), |ui| {
-                        ui.add_sized([slot, 26.], button_primary("▶  Bắt đầu"))
+                        ui.add_sized(
+                            [
+                                slot.clamp(92., 176.),
+                                self.cfg.ui.start_button_height_logical_px as f32,
+                            ],
+                            button_primary("▶  Bắt đầu"),
+                        )
                     })
                     .inner
                     .clicked()
@@ -408,6 +414,113 @@ impl App {
                     );
                 }
             });
+            let run = self.manual_run.or_else(|| {
+                self.db
+                    .query_row("SELECT id FROM runs ORDER BY id DESC LIMIT 1", [], |row| {
+                        row.get(0)
+                    })
+                    .ok()
+            });
+            let states = run
+                .and_then(|run| core::workflow::status(&self.db, run).ok())
+                .unwrap_or_default();
+            let total = states
+                .iter()
+                .filter(|state| matches!(state.state.as_str(), "complete" | "skipped"))
+                .count();
+            egui::CollapsingHeader::new(format!("Điều khiển từng bước · {total}/7"))
+                .id_salt("workflow-manual")
+                .default_open(self.cfg.ui.manual_steps_expanded)
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("workflow-steps")
+                        .max_height((ui.ctx().screen_rect().height() * 0.27).clamp(104., 220.))
+                        .show(ui, |ui| {
+                            let enabled = !self.starting && !self.metrics.running;
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label("Lượt");
+                                let mut number = run.unwrap_or(0);
+                                if ui
+                                    .add(egui::DragValue::new(&mut number).range(0..=i64::MAX))
+                                    .changed()
+                                {
+                                    self.manual_run = (number > 0).then_some(number);
+                                }
+                                if ui
+                                    .add_enabled(enabled, egui::Button::new("Chuẩn bị lượt mới"))
+                                    .clicked()
+                                    && self.save_pending()
+                                {
+                                    self.manual_run = None;
+                                    self.starting = self
+                                        .tx
+                                        .send(super::Task::Workflow(
+                                            None,
+                                            Some(core::workflow::Step::Prepare),
+                                        ))
+                                        .is_ok();
+                                }
+                                if ui
+                                    .add_enabled(
+                                        enabled && !states.is_empty(),
+                                        egui::Button::new("Tiếp tục bước còn lại"),
+                                    )
+                                    .clicked()
+                                    && self.save_pending()
+                                {
+                                    self.starting =
+                                        self.tx.send(super::Task::Workflow(run, None)).is_ok();
+                                }
+                            });
+                            for state in &states {
+                                if state.step == core::workflow::Step::Prepare {
+                                    continue;
+                                }
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(state.step.label());
+                                    let label = match state.state.as_str() {
+                                        "complete" => "Hoàn tất",
+                                        "skipped" => "Bỏ qua",
+                                        "running" => "Đang chạy",
+                                        "failed" => "Cần xử lý",
+                                        "uncertain" => "Cần đối soát",
+                                        "interrupted" => "Gián đoạn",
+                                        _ => "Chưa chạy",
+                                    };
+                                    ui.label(label).on_hover_text(&state.detail);
+                                    let retry = matches!(
+                                        state.step,
+                                        core::workflow::Step::Windows
+                                            | core::workflow::Step::Capture
+                                            | core::workflow::Step::Compose
+                                    );
+                                    let ready = enabled
+                                        && (retry
+                                            || !matches!(
+                                                state.state.as_str(),
+                                                "complete" | "skipped"
+                                            ));
+                                    if ui
+                                        .add_enabled(
+                                            ready,
+                                            egui::Button::new(if state.state == "pending" {
+                                                "Chạy"
+                                            } else {
+                                                "Chạy lại bước"
+                                            }),
+                                        )
+                                        .clicked()
+                                        && self.save_pending()
+                                    {
+                                        self.starting = self
+                                            .tx
+                                            .send(super::Task::Workflow(run, Some(state.step)))
+                                            .is_ok();
+                                    }
+                                });
+                            }
+                        });
+                });
             egui::CollapsingHeader::new("Thiết lập lần đầu")
                 .default_open(false)
                 .show(ui, |ui| {

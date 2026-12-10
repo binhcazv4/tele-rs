@@ -94,14 +94,25 @@ Mở **Lịch sử**, lọc theo ngày, ID lượt hoặc từ khóa rồi chọ
 ### Mở Desktop và kiểm thử độc lập
 
 - Trong Inspector **Tài khoản**, chọn **Mở tất cả cửa sổ** hoặc một tài khoản đang bật. Công cụ mở Telegram với workdir đã xác minh theo profile và giữ các tiến trình cùng workdir. Nếu thiếu executable hoặc tdata, trạng thái của từng tài khoản hiện ngay trong Inspector. Có thể hủy phần chưa bắt đầu.
-- Trong **Chụp ảnh → Nâng cao · Test chụp ảnh**, chọn profile và dán link một tin có sẵn trong nhóm đã duyệt. Chọn **Mở bài trong Desktop**, tự đối chiếu đúng tài khoản và tin, rồi chọn **Chụp cửa sổ đã đối chiếu**. Windows dùng PrintWindow. X11 cần `xprop`, ImageMagick `import` và window manager hỗ trợ EWMH. Wayland dùng ảnh chụp thao tác thủ công rồi chọn ảnh trong Test báo cáo.
+- Trong **Chụp ảnh → Nâng cao · Test chụp ảnh**, chọn profile và dán link một tin có sẵn trong nhóm đã duyệt. Chọn **Mở bài trong Desktop**, tự đối chiếu đúng tài khoản và tin, rồi chọn **Chụp cửa sổ đã đối chiếu**. Windows dùng PrintWindow cho cửa sổ đã đối chiếu. Umbriel hỗ trợ nhận diện, xếp và đóng cửa sổ qua IPC. Với ảnh trên Umbriel hoặc compositor khác, gắn PNG đã đối chiếu thủ công.
 - Trong **Báo cáo → Nâng cao · Test báo cáo**, chọn text, ảnh riêng, album tối đa 10 ảnh hoặc PNG vừa chụp. Bấm xác nhận để gửi nhãn `[TEST]` tới nhóm báo cáo đã duyệt. Ảnh, log và SQLite thử nằm tại `tests/` trong thư mục dữ liệu. Khi kết quả chưa rõ, lặp đúng nội dung và ảnh đã chọn để đối soát, tránh gửi trùng.
 - Probe session cục bộ dùng `doctor --session "đường dẫn.session"`. Nguồn được mở chỉ đọc. Trên Windows, đường dẫn UNC, namespace thiết bị và đường dẫn quá dài trả lỗi rõ ràng. Phiên làm việc đã lưu được giữ.
+
+
+### Điều khiển từng bước
+
+Mở hàng **Điều khiển từng bước** trong Command Center để chuẩn bị lượt, xem trạng thái và chạy phần còn lại. Nếu ảnh thiếu, mở đúng bài từ Inspector **Chụp ảnh**, đối chiếu rồi chụp hoặc gắn PNG. Các bước ảnh có thể chạy lại trên run ID cũ. Trạng thái giao tin chưa rõ phải qua đối soát. Ảnh ghép dùng pixel gốc, lưu phiên bản PNG/JPEG và JSON mô tả vị trí nguồn. Sau khi đã gửi báo cáo, ghép lại ảnh giữ nguyên lịch sử báo cáo đã xác nhận.
+
+Mục **Bố cục cửa sổ** trong Inspector tài khoản cho phép chọn preset, màn hình và khoảng cách. Bố cục tự chọn dùng kéo ô và góc resize. Windows dùng vùng làm việc của màn hình. Umbriel hiện cần cửa sổ floating trên màn hình đích. Lệnh đóng chuyển yêu cầu đóng bình thường đến các profile đã nhận diện trong registry của BG_PR3A. Telegram có thể thu xuống khay.
 
 ## CLI
 
 | Lệnh | Thao tác |
 |---|---|
+| `run prepare` / `run status RUN` | Chuẩn bị snapshot và xem checkpoint |
+| `run step RUN capture` / `run continue RUN` | Chạy một bước hoặc tiếp tục từ trạng thái đã lưu |
+| `capture compose RUN` | Ghép theo ảnh đã xác nhận và tạo manifest |
+| `arrange-windows` / `close-windows --confirm` | Sắp xếp hoặc yêu cầu đóng cửa sổ |
 | `open-windows [--account 31]` | Mở Desktop cho tài khoản đã nhập và đang bật |
 | `test capture --account 31 --link LINK [--confirm-visible]` | Mở tin có sẵn, sau đó chạy lại với cờ xác nhận để chụp |
 | `test report --image anh.png --confirm` | Gửi báo cáo thử, lặp `--image` cho album |
@@ -126,6 +137,6 @@ Mở **Lịch sử**, lọc theo ngày, ID lượt hoặc từ khóa rồi chọ
 ## Phạm vi kiểm chứng và giới hạn
 
 - Test mặc định sử dụng SQLite tạm và mock Telegram. Chưa thử tài khoản Telegram thật, đăng nhập QR/2FA qua mạng, join nhóm, quyền Telegram ngoài thực tế, gửi media/album, URL bài riêng tư hay FloodWait thật.
-- Chế độ chụp production dùng ảnh gắn thủ công và biên nhận có nhãn. Chế độ test có adapter Win32/X11 sau khi người dùng đối chiếu bài, cần xác minh thêm với cửa sổ Telegram thật. Wayland/Umbriel dùng ảnh gắn thủ công. Ảnh tổng hợp là montage từ ảnh đã lưu.
+- Windows chụp từng cửa sổ sau khi người dùng đối chiếu đúng bài. Chụp chung và capture riêng trên Umbriel cần thêm backend xác minh nội dung và vùng chụp. Có thể gắn PNG thủ công. Biên nhận được phân biệt với ảnh Desktop.
 - Hạn chế hiện tại gồm chưa có webhook, OS credential store, giới hạn nội dung tự động theo từng nhóm, và đối soát bài đăng có media. Chính sách hạn mức, quyền, intent trước gửi và chống tự gửi lại đã có trong lõi.
 - Kiểm tra kết quả thực tế của từng target trong báo cáo bàn giao hoặc tab Actions. Gói Linux tạo trong Codex Cloud có thể yêu cầu glibc mới hơn gói từ runner Ubuntu 22.04.

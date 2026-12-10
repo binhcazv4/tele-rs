@@ -2,7 +2,7 @@ use eframe::egui::{self, Color32, RichText, Stroke, pos2, vec2};
 
 pub const ACCENT: Color32 = Color32::from_rgb(131, 217, 182);
 pub const MUTED: Color32 = Color32::from_gray(153);
-pub const BORDER: Color32 = Color32::from_gray(41);
+pub const BORDER: Color32 = Color32::from_gray(68);
 pub const CARD: Color32 = Color32::from_gray(16);
 
 pub const MODULES: [(&str, &str); 9] = [
@@ -32,7 +32,7 @@ pub fn frame(selected: bool, color: Color32) -> egui::Frame {
     egui::Frame::new()
         .fill(CARD)
         .stroke(Stroke::new(
-            1.,
+            if selected { 3. } else { 2. },
             if selected {
                 color.gamma_multiply(0.62)
             } else {
@@ -56,21 +56,21 @@ pub fn metric_ring(ui: &mut egui::Ui, count: i64, total: i64, color: Color32) {
         return;
     }
     let ratio = count as f32 / total as f32;
-    let (rect, _) = ui.allocate_exact_size(vec2(46., 46.), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(52., 52.), egui::Sense::hover());
     let center = rect.center();
     let painter = ui.painter();
-    painter.circle_stroke(center, 19., Stroke::new(4., BORDER));
+    painter.circle_stroke(center, 21., Stroke::new(8., Color32::from_gray(41)));
     if count > 0 {
         let segments = (ratio * 44.).ceil().max(2.) as usize;
         let points = (0..=segments)
             .map(|step| {
                 let angle = std::f32::consts::TAU * ratio * step as f32 / segments as f32;
-                center + vec2(angle.sin(), -angle.cos()) * 19.
+                center + vec2(angle.sin(), -angle.cos()) * 21.
             })
             .collect::<Vec<_>>();
-        painter.circle_filled(points[0], 2., color);
-        painter.circle_filled(points[segments], 2., color);
-        painter.add(egui::Shape::line(points, Stroke::new(4., color)));
+        painter.circle_filled(points[0], 4., color);
+        painter.circle_filled(points[segments], 4., color);
+        painter.add(egui::Shape::line(points, Stroke::new(8., color)));
     }
     painter.text(
         center,
@@ -99,7 +99,7 @@ pub fn metric_card(
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     let ring_width = if width > 122. && metric.denominator > 0 {
-                        52.
+                        59.
                     } else {
                         0.
                     };

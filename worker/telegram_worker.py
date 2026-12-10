@@ -369,7 +369,10 @@ class Service:
         username = getattr(entity, "username", None)
         link = (f"https://t.me/{username}/{message.id}" if username
                 else f"https://t.me/c/{entity.id}/{message.id}" if req["peer"] < -1000000000000 else "")
-        return {"message": message.id, "messages": [m.id for m in messages], "link": link}
+        header = getattr(message, "reply_to", None)
+        topic = (getattr(header, "reply_to_top_id", None) or getattr(header, "reply_to_msg_id", None)
+                 if getattr(header, "forum_topic", False) else None)
+        return {"message": message.id, "messages": [m.id for m in messages], "link": link, "topic": topic}
 
 
 async def main():

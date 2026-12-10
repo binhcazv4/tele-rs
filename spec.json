@@ -1,8 +1,8 @@
 {
-  "spec_version": "2.1.1",
+  "spec_version": "2.2.0",
   "project": "BG_PR3A",
   "language": "vi-VN",
-  "agent_instruction": "Đặc tả này thay thế các prompt UI và yêu cầu triển khai trước. Đọc repo hiện tại, bảo toàn chức năng đang hoạt động, trực tiếp sửa code, test, build và đóng gói. Không dừng ở mockup. Tự quyết định chi tiết kỹ thuật nhỏ, không hỏi lại thông tin hay xác nhận quyền đã được cung cấp trong phạm vi được phép. Không vượt quyền hệ thống, sandbox hoặc cơ chế bảo vệ Telegram. Chỉ xuất bản tới nhóm và tài khoản được ủy quyền; không gửi thật trong CI. Ưu tiên một lần thiết lập, mỗi ngày một nút, ít tài nguyên, không AI runtime. Bản 2.1 ưu tiên layout desktop tại ui.desktop_layout_reference; thay thế các minh họa dashboard vòng tròn lớn trước đó. Không thay đổi nghiệp vụ chỉ vì chỉnh UI. Bản 2.1.1 giữ nguyên layout desktop V2.1 và bổ sung bản vá SQLite Windows, chế độ GUI không console, nút mở nhanh cửa sổ Telegram Desktop và kiểm thử Capture/Report độc lập. Các mục mới có ưu tiên nếu xung đột. Không thực hiện gửi thử thật trong CI.",
+  "agent_instruction": "Đặc tả này thay thế các prompt UI và yêu cầu triển khai trước. Đọc repo hiện tại, bảo toàn chức năng đang hoạt động, trực tiếp sửa code, test, build và đóng gói. Không dừng ở mockup. Tự quyết định chi tiết kỹ thuật nhỏ, không hỏi lại thông tin hay xác nhận quyền đã được cung cấp trong phạm vi được phép. Không vượt quyền hệ thống, sandbox hoặc cơ chế bảo vệ Telegram. Chỉ xuất bản tới nhóm và tài khoản được ủy quyền; không gửi thật trong CI. Ưu tiên một lần thiết lập, mỗi ngày một nút, ít tài nguyên, không AI runtime. Bản 2.1 ưu tiên layout desktop tại ui.desktop_layout_reference; thay thế các minh họa dashboard vòng tròn lớn trước đó. Không thay đổi nghiệp vụ chỉ vì chỉnh UI. Bản 2.1.1 giữ nguyên layout desktop V2.1 và bổ sung bản vá SQLite Windows, chế độ GUI không console, nút mở nhanh cửa sổ Telegram Desktop và kiểm thử Capture/Report độc lập. Các mục mới có ưu tiên nếu xung đột. Không thực hiện gửi thử thật trong CI. Bản 2.2.0 là bản đặc tả hợp nhất; các mục đã chỉnh và patch_2_2_0 được ưu tiên so với hướng dẫn lịch sử. Giữ Bento, nút Bắt đầu vừa phải và khu vực từng bước thu gọn. Quản lý cửa sổ/capture tự động chỉ nhắm Windows và Linux Umbriel Wayland. Không thêm cơ chế restart/kill tự động; luôn tái sử dụng instance đúng profile. Đọc source, sửa thật, kiểm thử, đóng gói; không tự nhận đã test native khi chưa có môi trường.",
   "scope": {
     "purpose": "Quản lý lịch xuất bản nội dung đã được phép trong các nhóm Telegram, quản lý tài khoản, preset, tiến độ, bằng chứng và nhật ký.",
     "must_have": [
@@ -64,7 +64,7 @@
       "module_background": "#101010",
       "inspector_background": "#080808",
       "input_background": "#151515",
-      "border": "#292929",
+      "border": "#444444",
       "accent": "#83D9B6",
       "text": "#F2F2F2",
       "muted_text": "#999999",
@@ -77,7 +77,13 @@
       "gradient": false,
       "compact": true,
       "font": "Inter hoặc sans-serif tương đương hỗ trợ tiếng Việt; kèm giấy phép nếu bundle",
-      "icons": "SVG đơn sắc, nhất quán"
+      "icons": "SVG đơn sắc, nhất quán",
+      "module_border_logical_px": 2,
+      "selected_module_border_logical_px": 3,
+      "button_border_logical_px": 1.5,
+      "button_hover_border_logical_px": 2,
+      "input_border_logical_px": 1.5,
+      "inspector_separator_logical_px": 2
     },
     "reference": "Bento Grid + Command Center desktop: bố cục hình chữ nhật linh hoạt, vùng vận hành khoảng 70% và Inspector bên phải khoảng 30%. Vòng tiến độ nhỏ bên cạnh số liệu, không dùng vòng tròn lớn làm chủ đạo. Bỏ node canvas.",
     "layout": {
@@ -85,7 +91,7 @@
       "center": "Vùng vận hành bên trái khoảng 2/3 chiều rộng: hàng 1 hai card lớn Tài khoản và Nhóm; hàng 2 ba card nhỏ Kho bài, Chụp ảnh, Báo cáo; hàng 3 một thanh Lịch chạy toàn chiều rộng; hàng 4 Command Center toàn chiều rộng. Dùng layout responsive, không dùng tọa độ tuyệt đối. Không sidebar trái, tab chính hay canvas.",
       "right": "Inspector luôn nằm bên phải theo mặc định, khoảng 30% chiều rộng (320–420 logical px tùy cửa sổ); kéo giãn/thu gọn chủ động; click module thay nội dung. Không tự biến mất khi chuyển module hoặc khi mở app. Nhớ scroll/filter. Có thể mở rộng khi soạn bài hoặc quản lý danh sách dài.",
       "bottom": "Log theo ngày, thu gọn mặc định, kéo chiều cao; status bar luôn hiện.",
-      "responsive": "Trên desktop rộng giữ bố cục 2 card + 3 card + thanh lịch + Command Center và Inspector. Khi hẹp, giảm số cột theo diện tích thực tế; Inspector vẫn có thể truy cập, không tự thay thành dashboard toàn màn hình chỉ có vòng tròn. Scroll nếu cần, kiểm tra DPI và chữ tiếng Việt."
+      "responsive": "Trên desktop rộng giữ bố cục 2 card + 3 card + thanh lịch + Command Center và Inspector. Khi hẹp, giảm số cột theo diện tích thực tế; Inspector vẫn có thể truy cập, không tự thay thành dashboard toàn màn hình chỉ có vòng tròn. Scroll nếu cần, kiểm tra DPI và chữ tiếng Việt. Dùng scroll riêng cho nội dung Inspector và vùng Bento; footer không bị đẩy khỏi viewport; nếu cửa sổ hẹp thì wrap/reflow nút, label có ellipsis/tooltip hoặc wrap. Không tạo scroll ngang cho toàn cửa sổ. Không ép chiều cao card hoặc panel làm cắt nút."
     },
     "modules": [
       {
@@ -138,7 +144,7 @@
       }
     ],
     "visual_metrics": {
-      "style": "Vòng tiến độ nhỏ ở cạnh phải của card, đường track #292929, stroke 3–5 logical px, đường kính mục tiêu 38–56 logical px (tùy DPI). Số liệu chính lớn bên trái, tỷ lệ trong vòng nếu hữu ích. Màu riêng: tài khoản #61BDF1, nhóm #A8DF7D, kho bài #BD9DF5, lịch #EAC77E, chụp #739EF5, báo cáo #E991B5. Accent nút chính #83D9B6. Màu trạng thái độc lập, kèm chữ/icon. Không ring lớn toàn card, không dùng gradient hay neon.",
+      "style": "Vòng tiến độ nhỏ ở cạnh phải của card, đường track #292929, stroke 7–9 logical px, đường kính mục tiêu 48–64 logical px (tùy DPI). Số liệu chính lớn bên trái, tỷ lệ trong vòng nếu hữu ích. Màu riêng: tài khoản #61BDF1, nhóm #A8DF7D, kho bài #BD9DF5, lịch #EAC77E, chụp #739EF5, báo cáo #E991B5. Accent nút chính #83D9B6. Màu trạng thái độc lập, kèm chữ/icon. Không ring lớn toàn card, không dùng gradient hay neon.",
       "accuracy": "Mọi số và mẫu số từ dữ liệu thật, trạng thái rỗng hiển thị — hoặc 0; không chia 0; không dùng màu làm dấu hiệu duy nhất, có nhãn và tooltip; hiển thị rõ phạm vi vòng/lượt/ngày. Nếu không có mẫu số thực thì dùng icon hoặc số đếm, không hiển thị 100% mặc định. Ví dụ trong mockup chỉ là dữ liệu giả lập.",
       "performance": "Vẽ ring bằng egui Painter, dùng component chung; chỉ repaint theo thay đổi."
     },
@@ -149,14 +155,18 @@
       "Pause/Resume/Dừng khi đang chạy; không chạy đồng thời",
       "Kết quả lần gần nhất, trạng thái setup và lịch kế tiếp",
       "Card ngang toàn chiều rộng vùng vận hành, nhỏ gọn; luôn có nút Bắt đầu nổi bật, không phụ thuộc module Inspector đang chọn.",
-      "Hiện lý do chặn ngay cạnh nút chính; preset/chế độ đã lưu có thể chỉnh trong Inspector, không lặp lại toàn bộ cấu hình trên màn hình chính."
+      "Hiện lý do chặn ngay cạnh nút chính; preset/chế độ đã lưu có thể chỉnh trong Inspector, không lặp lại toàn bộ cấu hình trên màn hình chính.",
+      "Nút Bắt đầu nổi bật nhưng cao khoảng 36–44 logical px, rộng vừa nội dung hoặc flex vừa phải; không chiếm toàn chiều rộng nếu còn nút khác; viền 2 px, icon play và nhãn rõ. Không dùng nút 56–64 px hay banner hero.",
+      "Điều khiển từng bước mặc định thu gọn thành một hàng có chevron và số bước hoàn thành; khi mở dùng danh sách compact trong vùng scroll có giới hạn theo viewport, hoặc Inspector chuyên dụng cùng cửa sổ; không làm tràn vùng Bento, không ẩn nút Bắt đầu.",
+      "Cho chạy từng bước, tiếp tục từ bước hợp lệ và thử lại bước lỗi; trạng thái từng bước lấy từ dữ liệu thật; các bước có side effect phải kiểm tra trạng thái và đối soát trước retry."
     ],
     "inspector_common": [
       "Tiếng Việt; compact row, section thu gọn, Nâng cao mặc định đóng",
       "Tự lưu giá trị hợp lệ, validation inline; không popup cướp focus",
       "File/Folder Picker chung cho mọi đường dẫn, clipboard và drag/drop; dán đường dẫn là tùy chọn phụ",
       "Virtual scrolling, search/filter; nhớ vị trí cuộn; no focus steal",
-      "Component chung: SectionHeader, PathPicker, SecretInput, AvatarRow, SearchBar, SegmentedControl, NumberStepper, DateTimePicker, StatusIndicator, EmptyState, MediaGallery, InlineError, CollapsibleSection, ReorderableList, ToggleSwitch, MetricRing"
+      "Component chung: SectionHeader, PathPicker, SecretInput, AvatarRow, SearchBar, SegmentedControl, NumberStepper, DateTimePicker, StatusIndicator, EmptyState, MediaGallery, InlineError, CollapsibleSection, ReorderableList, ToggleSwitch, MetricRing",
+      "StyledButton, ProgressRing (hoặc MetricRing hiện có), BentoCard, LayoutPicker, StepRunner dùng chung; theme token tập trung. Nút có viền rõ ở normal/hover/pressed/focus/disabled; không dùng màu làm tín hiệu duy nhất."
     ],
     "shortcuts": {
       "Ctrl+K": "Command Palette dùng action hiện có",
@@ -172,7 +182,7 @@
         "Avatar thật, tên, username nếu có, trạng thái đăng nhập độc lập với enabled",
         "Drag handle, số thứ tự, toggle bên phải, bulk bật/tắt",
         "API ID/Hash và executable trong Nâng cao; hash che mặc định, nút mắt",
-        "Nút Mở tất cả cửa sổ (tài khoản đang bật) và mở từng tài khoản; hiển thị tiến độ/lỗi launch riêng, không mở console."
+        "Một danh sách hợp nhất profile + account đã xác thực; không render trùng. Checkbox chọn dòng độc lập toggle enabled; avatar thật. Có Mở tài khoản đã chọn, Mở tất cả đang bật, Sắp xếp lại, Đóng tất cả cửa sổ được quản lý; nút theo từng dòng nếu đủ chỗ. Hiện X/Y, trạng thái chạy/thu nhỏ/thiếu/lỗi. Layout picker trực quan, màn hình, gap, tự sắp xếp; cấu hình lưu."
       ],
       "groups": [
         "Luôn hiện danh sách tổng mặc định, không giới hạn theo ngày",
@@ -192,13 +202,16 @@
       "capture": [
         "Switch, Folder Picker, number stepper, sơ đồ bố cục, gallery thumbnail theo ngày/nhóm/lượt",
         "Xem, sao chép, mở file/thư mục, chụp lại độc lập",
-        "Nút Test chụp ảnh độc lập trong Nâng cao; preview ảnh thật và trạng thái từng bước."
+        "Nút Test chụp ảnh độc lập trong Nâng cao; preview ảnh thật và trạng thái từng bước.",
+        "Chọn chụp chung hoặc chụp riêng rồi ghép; kích thước cửa sổ, layout ảnh ghép riêng biệt, gap, định dạng, thư mục, giữ ảnh gốc, khôi phục hình học, đóng cửa sổ do lượt capture mở. Tùy chọn giữ/đóng hiện trực tiếp, không giấu trong Nâng cao.",
+        "Test Capture và Test Capture + Report dùng cùng pipeline, xem ảnh thật; cấu hình nâng cao thu gọn."
       ],
       "report": [
         "QR đăng nhập trong Inspector hoặc avatar/tên acc chính; ẩn QR sau đăng nhập; 2FA inline",
         "Ô link nhóm nhận + Dán; xác minh tên/avatar và quyền gửi",
         "Thời điểm, loại ảnh, xem trước album, gửi thử có xác nhận, gửi lại/đối soát, tiến độ; template trong Nâng cao",
-        "Nút Test báo cáo và Test chụp + báo cáo trong Nâng cao, dùng đích báo cáo đã duyệt, nhãn [TEST]."
+        "Nút Test báo cáo và Test chụp + báo cáo trong Nâng cao, dùng đích báo cáo đã duyệt, nhãn [TEST].",
+        "Chọn gửi ảnh ghép, album ảnh riêng hoặc cả hai; gửi dạng file giữ chất lượng; tách batch nếu vượt giới hạn, không crop mất nội dung bằng chứng."
       ],
       "history": [
         "Mở qua Command Center; danh sách theo ngày/lượt; thumbnail, nhóm, thời gian, kết quả; lọc, tìm, mở bài gốc, CSV"
@@ -250,7 +263,8 @@
           "modules": [
             "command_center"
           ],
-          "columns": 1
+          "columns": 1,
+          "content": "Command Center compact: tóm tắt, Bắt đầu vừa phải, Xem trước, Lịch sử, mở rộng Điều khiển từng bước; không tăng chiều cao vô hạn."
         },
         {
           "area": "inspector",
@@ -275,12 +289,12 @@
           12
         ],
         "ring_diameter_logical_px": [
-          38,
-          56
+          48,
+          64
         ],
         "ring_stroke_logical_px": [
-          3,
-          5
+          7,
+          9
         ]
       },
       "card_composition": "Tiêu đề góc trái trên, số liệu lớn bên trái, mô tả ngắn bên dưới, vòng nhỏ phía phải nếu có tỷ lệ thật. Card hình chữ nhật; không căn giữa cả card quanh vòng. Card lịch dùng icon đồng hồ và giờ chạy, không cần ring.",
@@ -305,9 +319,9 @@
         "-workdir",
         "<profile-dir>"
       ],
-      "note": "telegram-profiles.json cũ chỉ là tài liệu mô tả, không phải dependency runtime. -workdir trỏ tới thư mục cha chứa tdata. Không dùng Wine."
+      "note": "File telegram-profiles.json gốc đã xác nhận launcher một binary /usr/bin/Telegram phân biệt hoa thường, mỗi -workdir là thư mục chứa tdata, chạy đồng thời nhiều profile. Không yêu cầu -many nếu không cần; kiểm thử flags với Telegram đã cài. /home/b/Telegram-Linux là ví dụ từ file gốc, không hardcode thư mục người dùng. Không dùng Wine hay clone binary."
     },
-    "windows": "Tự dò Telegram.exe trong profile/thư mục cha hoặc cài đặt hệ thống; cho chọn executable chung nếu không tìm được.",
+    "windows": "Ưu tiên Telegram.exe ngay trong từng thư mục profile cùng cấp tdata và .session; dùng working directory chính profile, truyền -workdir nếu cần và đã test. Fallback executable chung được cấu hình nếu profile thiếu exe và có xác minh đúng workdir; không mở profile mặc định.",
     "rules": [
       "Số profile không cố định",
       "Chỉ quét thư mục được người dùng chọn, không đọc profile hệ thống chính",
@@ -319,7 +333,7 @@
       "Xác thực session bằng kết nối thật khi người dùng cho phép; lưu trạng thái và cache tên/avatar",
       "Nếu cần dùng Desktop làm bằng chứng, xác nhận đúng tài khoản; không suy đoán hai phiên là cùng account chỉ vì chung thư mục",
       "Một Folder Picker chung; không có nút chọn OS hay yêu cầu JSON. Quét thư mục con, tên thư mục/file linh hoạt; tránh symlink thoát phạm vi; file session mơ hồ báo rõ.",
-      "Tự dò executable theo OS; Linux dùng Telegram/telegram-desktop trong PATH, không chạy exe Windows; chỉ yêu cầu file picker nếu cần capture và không tự tìm được.",
+      "Linux ưu tiên override hợp lệ rồi /usr/bin/Telegram (đúng hoa thường), sau đó PATH Telegram/telegram-desktop; Windows ưu tiên override rõ ràng theo profile nếu có, rồi profile/Telegram.exe, rồi fallback chung được cấu hình. Chỉ mở file picker khi không phân giải được. Không chạy Windows exe trên Linux.",
       "Tự rescan khi đổi thư mục/refresh; profile thiếu được đánh dấu, không xóa lịch sử.",
       "Schema 7 và 8: validate tên cột/phiên bản; kiểm thử fixture giả; không hạ cấp hay sửa session gốc. Không ghi auth_key hoặc raw session vào log."
     ],
@@ -437,12 +451,12 @@
   },
   "capture": {
     "default_enabled": true,
-    "mode": "desktop_when_supported",
+    "mode": "individual_composite",
     "windows_per_batch": 5,
-    "layout": "Tự chọn 3x2 hoặc bố cục phù hợp diện tích màn hình; không ép cửa sổ dưới minimum size; nếu thiếu chỗ thì giảm batch. Nếu nhiều bài ở cùng profile, xử lý tuần tự trong profile đó.",
-    "workflow": "Sau khi Telegram xác nhận, lưu peer_id, message_id, profile_id, thời gian và link bài nếu truy cập được. Mở chính xác bài trong profile Desktop được ủy quyền, kiểm tra đúng tên nhóm và tin nhắn, chụp vùng cửa sổ có tiêu đề nhóm và nội dung. Lưu ảnh tổng hợp và ảnh crop riêng nếu đủ độ rõ. Không xác nhận ảnh khi chưa kiểm tra đúng bài.",
-    "windows_backend": "Win32 hoặc API capture phù hợp, chỉ target cửa sổ đã nhận diện; không chụp nội dung desktop ngoài phạm vi cần thiết nếu có thể tránh.",
-    "linux_backend": "X11 qua API phù hợp; Wayland qua capability của compositor hoặc portal có quyền; môi trường Umbriel có thể thử IPC + grim khi được cấu hình. Không giả định client có thể tự đặt vị trí cửa sổ Wayland hay tránh focus tuyệt đối.",
+    "layout": "Chụp riêng: layout ảnh ghép độc lập layout cửa sổ. Mặc định 2 trên 3 dưới cho 5 ảnh, hàng thiếu căn giữa; tự reflow cho N khác. Chụp chung: layout theo màn hình, nếu không đủ chỗ thì giảm batch hoặc báo hạn chế; không ép dưới minimum size.",
+    "workflow": "Sau khi Telegram xác nhận gửi, lưu receipt peer/message/profile/account/topic/link và thời gian; phân giải link đúng nhóm/tin; tái sử dụng hoặc mở đúng Desktop profile, resize nếu cần, xác minh trạng thái hiển thị chính xác, chụp thực, lưu ảnh riêng và/hoặc ghép, báo cáo theo config. Không đăng lại khi capture lỗi.",
+    "windows_backend": "Win32 xác định HWND/PID, monitor work area/DPI, restore/focus/move/resize; Windows Graphics Capture hoặc backend đã kiểm chứng cho cửa sổ, không chụp ảnh đen/ảnh cũ; không bỏ qua quyền capture bắt buộc.",
+    "linux_backend": "Chỉ Umbriel Wayland: IPC thật được compositor hỗ trợ, capture cửa sổ hoặc vùng chính xác bằng backend hợp lệ; không giả định grim chụp riêng cửa sổ khi bị che; kiểm tra capability, focus, clipping, scale. Không triển khai X11/KDE/GNOME/compositor khác trong phạm vi bản này.",
     "fallback": "Nếu không hỗ trợ routing, capture, resize hoặc bị từ chối quyền, ghi lỗi inline và cho chụp thủ công/chụp lại. Cho xuất PNG biên nhận từ metadata đã xác nhận, ghi rõ là BIÊN NHẬN DO APP TẠO, không giả làm screenshot Telegram.",
     "output": "screenshots/YYYY-MM-DD/<run_id>/; tên file sanitize, không chứa secret hoặc số điện thoại thật mặc định. Lưu riêng trạng thái capture với publish. Chụp lại không gửi lại.",
     "privacy": "Không chụp thông báo riêng tư hay nội dung ngoài cửa sổ mục tiêu; chỉ upload ảnh tới nhóm báo cáo đã thiết lập/duyệt khi tính năng bật."
@@ -570,7 +584,17 @@
       "windows_per_batch": 5,
       "save_individual": true,
       "save_combined": true,
-      "output_directory": "screenshots"
+      "output_directory": "screenshots",
+      "mode": "individual_composite",
+      "window_width_px": 900,
+      "window_height_px": 700,
+      "composite_layout": "2-3",
+      "composite_gap_px": 0,
+      "composite_background": "#000000",
+      "format": "png",
+      "auto_open": true,
+      "close_auto_opened_after_run": false,
+      "restore_window_geometry": true
     },
     "ui": {
       "theme": "pure_black",
@@ -589,7 +613,9 @@
         "schedule": "#EAC77E",
         "capture": "#739EF5",
         "report": "#E991B5"
-      }
+      },
+      "manual_steps_expanded": false,
+      "start_button_height_logical_px": 40
     },
     "logging": {
       "level": "info",
@@ -620,6 +646,14 @@
       "daily_time": "20:00:00",
       "silent": true,
       "template": "Báo cáo {{date}} {{time}}\nTài khoản: {{account_count}} · Nhóm: {{group_count}}\nThành công: {{success_count}} · Lỗi: {{failed_count}} · Ảnh: {{screenshot_count}}\nTiến độ vòng: {{rotation_progress}} · Thời lượng: {{duration}}"
+    },
+    "window_management": {
+      "auto_arrange": true,
+      "layout": "auto",
+      "monitor": "current",
+      "gap_logical_px": 6,
+      "reuse_existing": true,
+      "custom_layouts": []
     }
   },
   "config_ui": "Mở config / Nạp config, hot reload validation, auto-save atomic; API ID/Hash có ô GUI; file/folder picker; config nâng cao có thể thu gọn. Editor mặc định hoặc micro nếu được cấu hình. Không ép nhập JSON hay đường dẫn tay.",
@@ -640,7 +674,12 @@
       "test capture",
       "test report",
       "test capture-report",
-      "open-windows"
+      "open-windows",
+      "close-windows",
+      "arrange-windows",
+      "run step",
+      "run continue",
+      "capture compose"
     ],
     "rules": "CLI dùng chung core/config/database/quyền, hỗ trợ --data-dir và JSON output. Start không vượt scope đã duyệt, capture không gửi lại. Webhook tùy chọn chỉ báo kết quả, không server công khai mặc định."
   },
@@ -685,7 +724,11 @@
     "Windows extracted artifact GUI launch from Explorer: no console; worker startup/restart/probe no console flash; CLI stdout and worker logs still work. Verify actual native Windows test; GUI/manual visual verification separately if CI cannot inspect.",
     "Open all enabled windows: 0/1/N profiles, disabled and report excluded, existing window dedup, repeated click, missing tdata/executable, per-profile failure, concurrency, cancel pending, no publication or state mutation; test launcher with mocks and real Desktop only in authorized environment.",
     "Independent capture/report tests isolated from production; CI mock network sends, verify no fake screenshot and explicit failure.",
-    "SHA256SUMS regenerated after final archives and verified before release."
+    "SHA256SUMS regenerated after final archives and verified before release.",
+    "Regression 5 profile cùng binary Linux, 5 exe Windows; 0/1/N đang chạy sẵn, disabled, minimized, PID reuse, ambiguous identity, bấm nhiều lần, app restart; không restart/kill, không tác động tài khoản ngoài scope.",
+    "Native routing đúng từng instance Telegram, public/private/topic/basic unsupported; verify đúng account/group/message hiển thị, media loading, timeout; không gửi thật trong CI.",
+    "Umbriel IPC và Win32 layout, monitor, min size, DPI, resize/restore; screen capture bị che hoặc black frame phải fail; composite 2-3 gap 0 900x700 ra 2700x1400, N khác, gap, missing, memory limits, source retention, actual pixel dimensions.",
+    "Manual steps, partial resume, publish/report uncertain, không resend khi capture/compose lỗi, scheduler lock và double click; UI layout collapsed/expanded, 760x460/1280x720/1920x1080, DPI 100/150/200, không overflow."
   ],
   "implementation_order": [
     "Audit repo và test hiện có; giữ backend đang chạy",
@@ -701,9 +744,10 @@
     "Telethon 1.45.0 đã được người dùng xác nhận import thành công trên CachyOS; schema 7 và artifact mới vẫn cần test.",
     "Chưa xác minh capture nhiều cửa sổ và deep-link đúng profile trên Windows/X11/Wayland (Umbriel); dùng capability detection và fallback trung thực.",
     "Linux ARM64 tùy chọn; đặc tả không phải bản build.",
-    "Extended-length SQLite URI error reproduced by user; actual GUI IPC input and success after patch remain unverified. Window identity and capture capabilities need real native validation, especially Umbriel Wayland. No source inspection in drafting this patch."
+    "Extended-length SQLite URI error reproduced by user; actual GUI IPC input and success after patch remain unverified. Window identity and capture capabilities need real native validation, especially Umbriel Wayland. No source inspection in drafting this patch.",
+    "Đã đọc lại telegram-profiles.json gốc; launcher Linux -workdir hoạt động theo báo cáo người dùng, routing deep link mới là đề xuất chưa test. Chưa đọc source repo hoặc xác minh IPC Umbriel hiện tại, Win32 window matching, capture và routing chính xác; native tests bắt buộc. Chỉ Windows/Umbriel là scope điều khiển cửa sổ tự động mới."
   ],
-  "definition_of_done": "GUI Bento hoàn chỉnh, setup một lần và chạy bằng một nút trong scope được duyệt, số liệu/vòng tiến độ thật, lưu thứ tự và toggle, profile picker chung, API config, Telethon tương thích, report/QR, log và migration an toàn. Test và artifact Windows/Linux thực tế; ghi rõ phần chưa kiểm chứng, không báo thành công giả, không gửi Telegram thật trong CI. UI đúng bố cục desktop 2+3 card, lịch và Command Center bên trái, Inspector bên phải mặc định, vòng nhỏ đa màu bên cạnh số liệu thật. V2.1.1: Windows URI regression passed, GUI/worker no visible console, CLI/logs remain available, quick launch of enabled Desktop profiles verified, independent tests isolated, final artifact checksum matches. Disclose any native/UI tests not executed.",
+  "definition_of_done": "GUI Bento hoàn chỉnh, setup một lần và chạy bằng một nút trong scope được duyệt, số liệu/vòng tiến độ thật, lưu thứ tự và toggle, profile picker chung, API config, Telethon tương thích, report/QR, log và migration an toàn. Test và artifact Windows/Linux thực tế; ghi rõ phần chưa kiểm chứng, không báo thành công giả, không gửi Telegram thật trong CI. UI đúng bố cục desktop 2+3 card, lịch và Command Center bên trái, Inspector bên phải mặc định, vòng nhỏ đa màu bên cạnh số liệu thật. V2.1.1: Windows URI regression passed, GUI/worker no visible console, CLI/logs remain available, quick launch of enabled Desktop profiles verified, independent tests isolated, final artifact checksum matches. Disclose any native/UI tests not executed. V2.2.0: compact Start, manual steps collapsed/no overflow, reuse đúng profile trên hai nền tảng, layout picker, capture đúng message, composite resize tùy chỉnh, close/restore tùy chọn, test/checksum và migration; ghi rõ native test còn thiếu, không báo thành công giả.",
   "daily_workflow": {
     "goal": "Thiết lập đầy đủ lần đầu, sau đó mở app và bấm Bắt đầu một lần mỗi ngày. Chỉ cần chỉnh khi có thay đổi thực sự.",
     "first_run": {
@@ -726,7 +770,8 @@
       "Hiện số nhóm sẵn sàng và lượt tiếp theo dự kiến",
       "Bấm Bắt đầu để kiểm tra điều kiện và thực hiện lượt đã nằm trong phạm vi được duyệt; không hỏi xác nhận lặp lại khi không thay đổi phạm vi",
       "Tự cập nhật trạng thái, ghi log, lưu kết quả; chụp và gửi báo cáo nếu đã bật",
-      "Hiện tổng kết, lỗi cần xử lý và lần chạy kế tiếp"
+      "Hiện tổng kết, lỗi cần xử lý và lần chạy kế tiếp",
+      "Có thể thực hiện thủ công theo từng bước cùng core và run_id; không bắt buộc chạy lại các bước đã xác nhận."
     ],
     "preflight": "Chỉ chặn khi thiếu API/session/nội dung, quyền không còn hợp lệ, cấu hình ngoài phạm vi đã duyệt, lượt đang chạy, lỗi chưa đối soát hoặc không còn nhóm đủ điều kiện. Nêu lý do inline và nút dẫn đến mục cần sửa. Xem trước luôn có sẵn nhưng không bắt click lặp lại khi lượt nằm trong phạm vi đã duyệt.",
     "scope_changes": "Chỉ yêu cầu duyệt phần thay đổi thực sự mở rộng phạm vi; không bắt nhập bằng chứng lặp lại. Lưu cấu hình mặc định; thay đổi trong lúc chạy áp dụng cho lượt sau, ngoại trừ dừng hoặc thu hồi quyền."
@@ -755,7 +800,7 @@
       "daily ở giờ cấu hình"
     ],
     "image_modes": [
-      "individual (mặc định)",
+      "individual",
       "combined",
       "both"
     ],
@@ -797,20 +842,136 @@
         "Nếu profile đã có cửa sổ đúng tài khoản, tái sử dụng; không tạo duplicate khi bấm nhiều lần. Nhận diện theo PID/window identity/workdir và khả năng platform; không coi mọi Telegram window là đúng profile, không đóng cửa sổ đang mở sẵn.",
         "Mở theo thứ tự tài khoản đã lưu với bounded concurrency và timeout; UI không block, có tiến độ X/Y, trạng thái từng account, lỗi riêng và retry mục lỗi. Khi đang launch, chống bấm lặp; có thể hủy các launch chưa bắt đầu.",
         "Thiếu tdata, executable hoặc không xác định đúng profile: báo inline và bỏ qua an toàn; không mở nhầm profile mặc định. Không yêu cầu nhập lại thông tin đã có.",
-        "Windows và Linux dùng chung logic nghiệp vụ, chỉ tách platform adapter. Wayland không giả định luôn có quyền enumerate/focus/move window; chỉ dùng capability/portal/compositor API được phép, hiển thị hạn chế. Không tự động đổi vị trí cửa sổ trừ tùy chọn xếp cửa sổ đã bật hoặc workflow capture.",
+        "Windows và Umbriel Wayland dùng chung logic nghiệp vụ, chỉ tách platform adapter; dùng API được phép và kiểm tra capability. Không tự động đổi vị trí cửa sổ trừ tùy chọn xếp cửa sổ đã bật hoặc workflow capture.",
         "Nút chỉ mở cửa sổ Desktop, không gửi bài, không join, không chạy lịch, không sửa session, không thay đổi tiến độ vòng. Không tự chạy khi khởi động app mặc định. Giữ khả năng mở từng tài khoản."
       ]
     },
     "release_integrity": [
       "Tạo SHA256SUMS sau khi tất cả archive cuối cùng hoàn tất; không thay archive sau khi hash. CI kiểm tra checksum từ file cuối cùng và test archive đã giải nén trên native runner trước upload. Nếu xác minh được sau upload, đối chiếu asset digest GitHub. Không công bố release thành công nếu checksum không khớp.",
-      "Giữ data migration idempotent và bảo toàn config/session/history. Bump version theo quy ước repo (đề xuất v2.1.1 nếu tag chưa tồn tại); build Windows/Linux, không overwrite tag đã công bố một cách âm thầm."
+      "Giữ migration idempotent; tag v2.1.1 đã có, không ghi đè. Bản tiếp theo đề xuất v2.2.0; tuân thủ quy ước repo."
     ]
   },
   "independent_tests": {
-    "capture": "Chọn profile đã import và link tin nhắn có sẵn trong phạm vi được phép; mở đúng profile Desktop, điều hướng, xác minh đúng bài, chụp thật, xem trước, kích thước, dung lượng, đường dẫn, thời gian và lỗi từng bước. Không đăng bài mới, không giả screenshot. Windows/X11/Wayland theo capability.",
+    "capture": "Chọn profile đã import và link tin nhắn có sẵn trong phạm vi được phép; mở đúng profile Desktop, điều hướng, xác minh đúng bài, chụp thật, xem trước, kích thước, dung lượng, đường dẫn, thời gian và lỗi từng bước. Không đăng bài mới, không giả screenshot. Windows và Umbriel Wayland theo capability; môi trường khác báo không hỗ trợ tự động.",
     "report": "Chọn ảnh hoặc dùng ảnh từ Test Capture; kiểm thử text, ảnh đơn và album bằng tài khoản báo cáo riêng đến đích đã duyệt, nhãn [TEST]. Chỉ gửi thật khi người dùng chủ động bấm test và xác nhận nếu cần; hiển thị message ID, thời gian, kết quả thật.",
     "capture_report": "Kết hợp hai bước trên, không gửi bài mới vào nhóm nguồn; không gửi báo cáo ảnh nếu capture lỗi.",
     "isolation": "run_type=test; lưu tests/captures và log test riêng; không tiêu thụ preset, đổi lịch, tiến độ vòng hoặc lịch sử production; mock tất cả gửi thật trong CI. Không tái gửi khi kết quả chưa xác định.",
     "cli": "Dùng chung core GUI; thêm test capture, test report, test capture-report và mở cửa sổ nếu phù hợp. doctor kiểm tra runtime, dependency, database, executable, capture backend và compositor, không đọc bí mật."
+  },
+  "patch_2_2_0": {
+    "scope_and_priority": "Hợp nhất thay đổi sau 2.1.1; mục này và các trường đã cập nhật có ưu tiên. Chỉ điều khiển Desktop của các profile do người dùng cung cấp trong phạm vi được phép. Giữ Telethon 1.45.0, session 7/8, SQLite URI fix, no-console Windows, GUI/CLI chung, không AI runtime. Không thêm auto restart/kill.",
+    "window_management": {
+      "identity_and_reuse": [
+        "Khôi phục registry từ thực tế sau app restart; map profile canonical identity + PID + process start time + Window ID/HWND; tránh PID reuse, không chỉ dựa title/name executable. Linux đọc /proc cmdline/exe/cwd và đối chiếu Umbriel IPC; Windows dùng process image/command line có quyền và HWND/PID. Dùng profile identity ổn định, xác minh account khi cần capture. Không đoán nếu dữ liệu thiếu.",
+        "Đang chạy đúng profile: tái sử dụng, khôi phục cửa sổ thu nhỏ nếu cần. Chưa chạy: mở đúng binary/workdir. Đã tắt: không mở mới. Instance không rõ: báo lỗi, không mở trùng. Không kill/restart khi bấm mở, capture hoặc retry. Không tác động profile cá nhân/acc báo cáo.",
+        "Mở đã chọn: giao giữa checkbox chọn và enabled, báo mục bị bỏ qua. Mở tất cả: mọi enabled profile hợp lệ, không chỉ dòng đang chọn. Mở từng dòng nếu phù hợp. Dedupe và bounded launch, chống bấm lặp, không chặn GUI. Mỗi lỗi riêng không làm hỏng các profile khác.",
+        "Đóng tất cả: đóng bình thường đúng cửa sổ profile được BG_PR3A quản lý (kể cả đang tắt nếu vẫn mở, ghi rõ số lượng); không killall, không force kill, không logout/xóa tdata, không đóng tài khoản ngoài phạm vi; tránh đóng trong khi capture đang dùng, chờ hoặc dừng an toàn. Nếu close chỉ thu xuống tray thì báo đúng trạng thái, không tuyên bố process đã thoát.",
+        "Tách trạng thái Telethon xác thực/enable/desktop chạy/window visible; gộp candidate và account đã xác thực thành một dòng, giữ thông tin profile thiếu/không hợp lệ; avatar cache, không hiển thị trùng."
+      ],
+      "layout_picker": {
+        "presets": [
+          "auto",
+          "2-3",
+          "3-2",
+          "grid",
+          "horizontal",
+          "vertical",
+          "main-secondary",
+          "cascade",
+          "custom"
+        ],
+        "requirements": [
+          "Hiện preview trực quan theo số profile thực, thứ tự account đã lưu; layout preset thích ứng N=0/1/2/5/N, bỏ slot thừa, không làm thay đổi thứ tự xuất bản. Chọn màn hình theo danh sách thật, gap và auto arrange; nút Áp dụng/Sắp xếp lại riêng.",
+          "Custom: drag/resize hình chữ nhật trong preview, lưu tọa độ normalized theo usable work area và tên preset; kiểm tra overlap tùy layout, min size, clamp viewport; layout không áp dụng được báo rõ hoặc giảm batch, không ép resize giả.",
+          "Windows dùng Win32; Umbriel dùng IPC native đã xác minh schema/commands phiên bản đang cài (không bịa command). Điều khiển cửa sổ floating nếu cần và được phép; khôi phục mode/tọa độ/workspace/màn hình nếu chọn. Không tự thao tác app khác. Hệ thống ngoài Windows/Umbriel: thông báo không hỗ trợ quản lý tự động; core gửi bài vẫn dùng được."
+        ]
+      },
+      "routing": [
+        "Lưu receipt của lần gửi đã xác nhận: account/profile/peer/message ID, topic/thread nếu có, link export từ Telegram nếu hỗ trợ, timestamp. Public/private supergroup/topic dùng link tương ứng; basic group không có link chuẩn thì chỉ dùng phương pháp đã xác minh hoặc báo chưa hỗ trợ.",
+        "File profile gốc mô tả lệnh thử /usr/bin/Telegram -workdir <profile-dir> -- <tg-uri>; routing chưa được kiểm chứng. Phải thử từng instance đang chạy trên Windows và Umbriel; không dùng xdg-open hay default handler mù quáng; không thay đổi tài khoản cá nhân.",
+        "Trước capture, xác minh đúng profile/account, đúng nhóm và đúng message đang hiển thị bằng tín hiệu đáng tin cậy của platform/Telegram và trạng thái tải ổn định. Message ID từ Telethon chỉ xác nhận gửi, không chứng minh UI đang hiển thị đúng. Nếu không xác minh được thì báo lỗi capture, cho thao tác thủ công; không nhận screenshot sai, không giả biên nhận. Không dùng AI/OCR mặc định."
+      ]
+    },
+    "capture_modes": {
+      "screen_layout": "Chụp chung bố cục đã sắp xếp; chỉ lấy vùng mục tiêu đã xác minh không bị che, không chụp cửa sổ ngoài phạm vi, thông báo riêng tư. Nếu không đủ chỗ/không thể xác minh, báo lỗi hoặc đề xuất mode riêng.",
+      "individual_composite": {
+        "default": true,
+        "width_px": 900,
+        "height_px": 700,
+        "layout_default": "2-3",
+        "gap_px": 0,
+        "requirements": [
+          "Width/height chỉnh trong Inspector, preset 720x720, 1280x720, 720x1280, 900x700; phân biệt kích thước logical và pixel vật lý, đọc actual size/DPI, báo chênh lệch; không kéo giãn/crop ảnh để giả đạt kích thước. Giới hạn input và tổng pixel/memory; tính kích thước đầu ra từ actual captures.",
+          "Lưu geometry/workspace/mode trước khi resize, foreground tuần tự nếu backend cần, chờ đúng tin nhắn và nội dung ổn định, chụp cửa sổ thực; mỗi profile nhiều bài xử lý từng tin, không nhầm receipt. Không yêu cầu hiện tất cả cửa sổ đồng thời.",
+          "Ghép pixel bằng Rust image hoặc thư viện hiện có; layout ảnh độc lập layout desktop; presets 2-3,3-2,grid,ngang,dọc,custom nếu hỗ trợ; căn giữa hàng thiếu, gap/background tùy chọn. Với 5 ảnh 900x700 và gap 0, output 2700x1400 nếu ảnh thực đúng kích thước. Preview hình học và output size theo dữ liệu thật; dùng PNG mặc định, JPEG/WebP tùy chọn.",
+          "Lưu ảnh riêng nếu bật, giữ nguồn đủ để ghép lại; không xóa nguồn trước khi hoàn thành phụ thuộc; không che/crop tin nhắn. Lưu manifest receipt->ảnh, geometry, capture time, layout, dimensions, provenance; đánh dấu rõ ảnh ghép/thiếu ảnh. Nếu ảnh thiếu, không giả đủ hoặc báo thành công toàn bộ. Giới hạn số ảnh/batch và bộ nhớ, chia batch nếu cần; không AI.",
+          "Khôi phục geometry cửa sổ vẫn mở nếu bật (mặc định true). Tự đóng mặc định false; nếu bật chỉ đóng cửa sổ mới được chính lượt capture mở, sau toàn bộ lượt, không đóng cửa sổ vốn mở sẵn. Không restart. Không force kill."
+        ]
+      },
+      "report_output": [
+        "Tùy chọn ảnh ghép/album riêng/cả hai; file không nén khi chọn; tuân thủ giới hạn Telegram, chia batch, không mất dữ liệu ảnh. Không gửi lại bài nguồn khi capture/compose/report lỗi. Chỉ gửi tới đích đã cấu hình trong scope."
+      ]
+    },
+    "command_center": {
+      "goal": "Setup once, one click daily + manual control when needed.",
+      "compact_layout": {
+        "start_height_logical_px": [
+          36,
+          44
+        ],
+        "start_border_logical_px": 2,
+        "start_width": "vừa nội dung hoặc flex vừa phải; không full-width hero",
+        "manual_default_expanded": false,
+        "manual_expanded": "Danh sách compact có scroll và chiều cao theo phần viewport còn lại; hoặc vùng Inspector chuyên dụng nếu hẹp. Không làm tràn, không đẩy Start/footer ra khỏi màn hình."
+      },
+      "steps": [
+        {
+          "id": "prepare",
+          "label": "Chuẩn bị lượt chạy",
+          "output": "run_id + snapshot hàng đợi/phân bổ/preset"
+        },
+        {
+          "id": "publish",
+          "label": "Đăng bài",
+          "output": "receipt Telegram đã xác nhận"
+        },
+        {
+          "id": "windows",
+          "label": "Mở và sắp xếp Telegram",
+          "output": "mapping instance đúng profile"
+        },
+        {
+          "id": "capture",
+          "label": "Chụp ảnh",
+          "output": "ảnh đã xác minh theo receipt"
+        },
+        {
+          "id": "compose",
+          "label": "Ghép ảnh",
+          "output": "ảnh ghép + manifest"
+        },
+        {
+          "id": "report",
+          "label": "Gửi báo cáo",
+          "output": "receipt báo cáo đã xác nhận"
+        },
+        {
+          "id": "finalize",
+          "label": "Hoàn tất",
+          "output": "lưu tổng kết/khôi phục hoặc đóng cửa sổ do lượt mở"
+        }
+      ],
+      "execution": [
+        "Bắt đầu chạy toàn bộ các bước cần thiết dựa trên config đã lưu, tự skip chức năng tắt, không bắt mở Inspector hoặc bấm xác nhận lặp trong phạm vi đã duyệt. Scheduler dùng cùng orchestration, không chạy đè manual. Hiển thị preflight blocker inline, chống double click, pause/resume/stop an toàn.",
+        "Điều khiển từng bước có Chạy, Chạy lại bước, Tiếp tục từ đây; chỉ bật nếu input hợp lệ. Lịch sử có thể chọn run cũ để chụp/ghép lại hoặc đối soát report. Chuẩn bị bản preview không tạo side effects; snapshot cố định trong run, thay config hiển thị preview stale. Không đổi phạm vi trong khi chạy.",
+        "Publish đã xác nhận không có hành động chạy lại gửi mặc định; Chạy lại chỉ xử lý mục lỗi chưa gửi sau đối soát. Uncertain delivery không tự gửi lại. Report tương tự; không republish khi ảnh/report lỗi. Chạy lại capture/compose lưu version ảnh, không tự gửi lại báo cáo đã xác nhận. Chỉ explicit thao tác mới được tạo báo cáo bổ sung trong phạm vi duyệt.",
+        "Persist stage status, per-item receipt, artifacts, skipped/failed/uncertain/completed, lý do; recover sau crash từ checkpoint an toàn; không báo complete nếu còn lỗi chưa xử lý, hiển thị partial. Dùng chung core GUI/CLI/test/scheduler; không duplicate implementation."
+      ]
+    },
+    "ui_acceptance": [
+      "Giữ Bento 2+3, lịch ngang, Inspector phải, footer/log. Nền đen, border module 2, selected 2.5–3, ring 7–9 (responsive, không lấn text), nút 1.5/hover 2, separator 2 logical px; màu module giữ palette 2.1. Không ring tỷ lệ giả.",
+      "Khi mở manual panel, test viewport 760x460, 1280x720, 1920x1080 và DPI 100/150/200%; footer và Start luôn truy cập được, scroll độc lập, không cắt chữ/nút, không overlap. Không mặc định mở manual panel, không thêm sidebar/tab chính. Layout picker preview có viền nút, keyboard focus và tooltip.",
+      "Nút chọn layout, Mở tất cả, Mở đã chọn, Sắp xếp lại, Đóng tất cả và các toggle capture đều thao tác thật; không mockup-only."
+    ]
   }
 }

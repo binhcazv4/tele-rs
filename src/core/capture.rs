@@ -144,11 +144,24 @@ pub fn attach(
     file: &Path,
 ) -> Result<PathBuf> {
     let receipt = evidence(db, id)?;
-    let path = folder(root, config, &receipt).join(format!("anh-{id}.png"));
+    let directory = folder(root, config, &receipt);
+    std::fs::create_dir_all(&directory)?;
+    let version = tempfile::Builder::new()
+        .prefix(&format!("anh-{id}-"))
+        .tempdir_in(&directory)?;
+    let path = version.path().join("window.png");
     let (w, h, pixels) = load_png(file)?;
     atomic(&path, &png_bytes(w, h, &pixels)?)?;
-    db.execute("INSERT INTO captures VALUES (?,'verified_manual',?,'Người dùng xác nhận đúng bài') ON CONFLICT(intent)
+    let _ = version.keep();
+    let tx = db.unchecked_transaction()?;
+    tx.execute(
+        "INSERT INTO capture_versions(intent,path,previous_status,created)
+        SELECT intent,path,status,?2 FROM captures WHERE intent=?1",
+        params![id, Utc::now().to_rfc3339()],
+    )?;
+    tx.execute("INSERT INTO captures VALUES (?,'verified_manual',?,'Người dùng xác nhận đúng bài') ON CONFLICT(intent)
         DO UPDATE SET status=excluded.status,path=excluded.path,detail=excluded.detail",params![id,path.to_string_lossy()])?;
+    tx.commit()?;
     let _ = log(
         root,
         config,
@@ -161,35 +174,143 @@ pub fn attach(
     Ok(path)
 }
 
-pub fn montage(files: &[PathBuf], output: &Path) -> Result<()> {
-    if files.is_empty() || files.len() > 20 {
-        return Err("Batch ảnh không hợp lệ".into());
+pub fn parse_background(value: &str) -> Result<[u8; 3]> {
+    let hex = value
+        .strip_prefix('#')
+        .filter(|hex| hex.len() == 6 && hex.is_ascii())
+        .ok_or("Màu phải có dạng #RRGGBB")?;
+    Ok([
+        u8::from_str_radix(&hex[..2], 16)?,
+        u8::from_str_radix(&hex[2..4], 16)?,
+        u8::from_str_radix(&hex[4..], 16)?,
+    ])
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct Placement {
+    pub intent: i64,
+    pub source: PathBuf,
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct Composite {
+    pub path: PathBuf,
+    pub width: u32,
+    pub height: u32,
+    pub layout: super::layout::Layout,
+    pub gap_px: u32,
+    pub created: DateTime<Utc>,
+    pub sources: Vec<Placement>,
+}
+
+pub fn compose(
+    files: &[(i64, PathBuf)],
+    output: &Path,
+    config: &super::Capture,
+) -> Result<Composite> {
+    use super::layout::Layout;
+    if files.is_empty()
+        || files.len() > 20
+        || matches!(
+            config.composite_layout,
+            Layout::MainSecondary | Layout::Cascade | Layout::Custom
+        )
+    {
+        return Err("Số ảnh hoặc bố cục ảnh ghép không hợp lệ".into());
     }
-    let cols = files.len().min(3);
-    let cell_w = 620usize;
-    let cell_h = 400usize;
-    let width = cols * cell_w;
-    let height = files.len().div_ceil(cols) * cell_h;
-    let mut pixels = vec![20; width * height * 3];
-    for (index, file) in files.iter().enumerate() {
-        let (w, h, src) = load_png(file)?;
-        let (w, h) = (w as usize, h as usize);
-        let scale = ((cell_w - 16) as f64 / w as f64)
-            .min((cell_h - 16) as f64 / h as f64)
-            .min(1.0);
-        let (tw, th) = (
-            ((w as f64 * scale) as usize).max(1),
-            ((h as f64 * scale) as usize).max(1),
-        );
-        let base_x = (index % cols) * cell_w + (cell_w - tw) / 2;
-        let base_y = (index / cols) * cell_h + (cell_h - th) / 2;
-        for y in 0..th {
-            for x in 0..tw {
-                let from = (y * h / th * w + x * w / tw) * 3;
-                let to = ((base_y + y) * width + base_x + x) * 3;
-                pixels[to..to + 3].copy_from_slice(&src[from..from + 3]);
+    let sizes: Vec<_> = files
+        .iter()
+        .map(|(_, path)| {
+            let dimensions = image::ImageReader::open(path)?
+                .with_guessed_format()?
+                .into_dimensions()?;
+            if dimensions.0 == 0
+                || dimensions.1 == 0
+                || u64::from(dimensions.0) * u64::from(dimensions.1) > 16_777_216
+            {
+                return Err("Ảnh nguồn vượt giới hạn pixel".into());
             }
-        }
+            Ok(dimensions)
+        })
+        .collect::<Result<_>>()?;
+    let gap = config.composite_gap_px;
+    let canvas = config.composite_layout.rows(files.len());
+    let mut rows = Vec::new();
+    let mut start = 0;
+    for count in canvas {
+        let end = start + count;
+        let (w, h) = sizes[start..end]
+            .iter()
+            .fold((0, 0), |(w, h), &(sw, sh)| (w + sw, h.max(sh)));
+        rows.push((start, end, w + gap * (count.saturating_sub(1) as u32), h));
+        start = end;
     }
-    atomic(output, &png_bytes(width as u32, height as u32, &pixels)?)
+    let width = rows.iter().map(|r| r.2).max().unwrap_or(0);
+    let height =
+        rows.iter().map(|r| r.3).sum::<u32>() + gap * (rows.len().saturating_sub(1) as u32);
+    if u64::from(width) * u64::from(height) > 32_000_000 {
+        return Err("Ảnh ghép vượt 32 triệu pixel, cần giảm batch".into());
+    }
+    let mut pixels = image::RgbImage::from_pixel(
+        width,
+        height,
+        image::Rgb(parse_background(&config.composite_background)?),
+    );
+    let mut placements = Vec::new();
+    let mut y = 0;
+    for (start, end, w, h) in rows {
+        let mut x = (width - w) / 2;
+        for index in start..end {
+            let (intent, path) = &files[index];
+            let (sw, sh) = sizes[index];
+            let sy = y + (h - sh) / 2;
+            let mut reader = image::ImageReader::open(path)?.with_guessed_format()?;
+            let mut limits = image::Limits::default();
+            limits.max_image_width = Some(sw);
+            limits.max_image_height = Some(sh);
+            limits.max_alloc = Some(80 * 1024 * 1024);
+            reader.limits(limits);
+            let source = reader.decode()?.into_rgb8();
+            if source.dimensions() != (sw, sh) {
+                return Err("Ảnh nguồn vừa thay đổi kích thước".into());
+            }
+            image::imageops::overlay(&mut pixels, &source, i64::from(x), i64::from(sy));
+            placements.push(Placement {
+                intent: *intent,
+                source: path.clone(),
+                x,
+                y: sy,
+                width: sw,
+                height: sh,
+            });
+            x += sw + gap;
+        }
+        y += h + gap;
+    }
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    let format = if config.format == super::ImageFormat::Png {
+        image::ImageFormat::Png
+    } else {
+        image::ImageFormat::Jpeg
+    };
+    pixels.write_to(&mut bytes, format)?;
+    atomic(output, &bytes.into_inner())?;
+    let composite = Composite {
+        path: output.to_owned(),
+        width,
+        height,
+        layout: config.composite_layout,
+        gap_px: gap,
+        created: Utc::now(),
+        sources: placements,
+    };
+    atomic(
+        &output.with_extension("json"),
+        &serde_json::to_vec_pretty(&composite)?,
+    )?;
+    Ok(composite)
 }

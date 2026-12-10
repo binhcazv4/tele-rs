@@ -1,10 +1,13 @@
+mod control;
 use crate::{Result, core::Config, database, platform};
+pub use control::{Monitor, Operation, monitors};
 use rusqlite::Connection;
 use serde::Serialize;
+#[cfg(windows)]
+use std::io::Read;
 use std::{
     ffi::OsString,
     fs::{self, OpenOptions},
-    io::Read,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
@@ -23,12 +26,25 @@ pub fn profiles(
     config: &Config,
     selected: Option<i64>,
 ) -> Result<Vec<(i64, String, Result<Profile>)>> {
+    profiles_for(db, config, selected.as_slice(), false)
+}
+
+fn profiles_for(
+    db: &Connection,
+    config: &Config,
+    selected: &[i64],
+    include_disabled: bool,
+) -> Result<Vec<(i64, String, Result<Profile>)>> {
     type Row = (i64, String, Result<Profile>);
     let rows: Vec<Row> = database::accounts(db)?
         .into_iter()
-        .filter(|account| account.enabled && selected.is_none_or(|id| account.id == id))
+        .filter(|account| selected.is_empty() || selected.contains(&account.id))
+        .filter(|account| include_disabled || account.enabled || !selected.is_empty())
         .map(|account| {
             let candidate = || -> Result<Profile> {
+                if !include_disabled && !account.enabled {
+                    return Err("Tài khoản đã tắt".into());
+                }
                 let parent = Path::new(&config.telegram.profiles_directory);
                 if parent.as_os_str().is_empty() {
                     return Err("Chưa chọn thư mục cha của profile".into());
@@ -78,6 +94,7 @@ pub fn profiles(
 #[derive(Debug)]
 struct Process {
     pid: u32,
+    birth: String,
     executable: PathBuf,
     arguments: Vec<OsString>,
 }
@@ -106,6 +123,16 @@ fn matching(process: &Process, profile: &Profile) -> bool {
 }
 
 #[cfg(target_os = "linux")]
+fn linux_birth(pid: u32) -> Option<String> {
+    let raw = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    raw.rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .nth(19)
+        .map(str::to_owned)
+}
+
+#[cfg(target_os = "linux")]
 fn processes(profile: &Profile) -> Result<Vec<Process>> {
     use std::os::unix::ffi::OsStringExt;
     Ok(fs::read_dir("/proc")?
@@ -124,6 +151,7 @@ fn processes(profile: &Profile) -> Result<Vec<Process>> {
                 .collect();
             Some(Process {
                 pid,
+                birth: linux_birth(pid)?,
                 executable,
                 arguments,
             })
@@ -140,6 +168,7 @@ fn processes(profile: &Profile) -> Result<Vec<Process>> {
         process_id: u32,
         executable_path: Option<PathBuf>,
         command_line: Option<String>,
+        birth: Option<String>,
     }
     let mut command = powershell(
         r#"
@@ -148,7 +177,7 @@ fn processes(profile: &Profile) -> Result<Vec<Process>> {
         $name = $env:BG_PR3A_DESKTOP_NAME
         if ($name -notmatch '^[a-zA-Z0-9_. -]+$') { throw 'Unsupported executable name' }
         $items=@(Get-CimInstance Win32_Process -Filter "Name='$name'" |
-            Select-Object ProcessId,ExecutablePath,CommandLine)
+            Select-Object ProcessId,ExecutablePath,CommandLine,@{Name='Birth';Expression={if ($_.CreationDate) {$_.CreationDate.ToUniversalTime().Ticks.ToString().Substring(0,14)}}})
         ConvertTo-Json -InputObject $items -Compress
     "#,
     );
@@ -165,6 +194,7 @@ fn processes(profile: &Profile) -> Result<Vec<Process>> {
         .filter_map(|item| {
             Some(Process {
                 pid: item.process_id,
+                birth: item.birth?,
                 executable: item.executable_path?,
                 arguments: windows_arguments(&item.command_line?)?,
             })
@@ -211,6 +241,7 @@ fn powershell(script: &str) -> Command {
     command
 }
 
+#[cfg(windows)]
 fn output(command: &mut Command, timeout: Duration) -> Result<Vec<u8>> {
     let file = tempfile::tempfile()?;
     platform::background(command);
@@ -286,10 +317,15 @@ fn running(profile: &Profile) -> Result<Vec<u32>> {
 }
 
 fn launch(profile: &Profile, link: Option<&str>) -> Result<(&'static str, &'static str)> {
-    if platform::display_server() == "headless" {
-        return Err("Cần phiên đồ họa Windows, X11 hoặc Wayland".into());
+    ensure_supported()?;
+    let pids = running(profile)?;
+    if pids.len() > 1 {
+        return Err("Có nhiều instance Telegram khớp profile".into());
     }
-    if !running(profile)?.is_empty() {
+    if !pids.is_empty() {
+        if let Some(window) = control::checked(profile)? {
+            control::restore_minimized(&window)?;
+        }
         if link.is_some() {
             reap(open(profile, link)?);
         }
@@ -338,16 +374,97 @@ pub fn batch(
     root: &Path,
     db: &Connection,
     config: &Config,
-    selected: Option<i64>,
+    selected: &[i64],
+    cancelled: impl FnMut() -> bool,
+    update: impl FnMut(usize, usize, Status),
+) -> Result<()> {
+    batch_for_run(root, db, config, selected, None, cancelled, update)
+}
+
+pub fn batch_for_run(
+    root: &Path,
+    db: &Connection,
+    config: &Config,
+    selected: &[i64],
+    run: Option<i64>,
     mut cancelled: impl FnMut() -> bool,
     mut update: impl FnMut(usize, usize, Status),
 ) -> Result<()> {
+    ensure_supported()?;
     let _lock = lock(root)?;
-    let rows = profiles(db, config, selected)?;
+    let rows = profiles_for(db, config, selected, false)?;
     launch_rows(rows, &mut cancelled, &mut update, |profile| {
-        launch(profile, None)
+        let (state, detail) = launch(profile, None)?;
+        let instances = processes(profile)?;
+        let mut matches = instances
+            .iter()
+            .filter(|process| matching(process, profile));
+        if let Some(instance) = matches.next()
+            && matches.next().is_none()
+        {
+            let owner = if state == "started" { run } else { None };
+            db.execute("INSERT INTO desktop_managed VALUES (?,?,?,?) ON CONFLICT(account) DO UPDATE SET
+                pid=excluded.pid,birth=excluded.birth,
+                opened_by=CASE WHEN pid=excluded.pid AND birth=excluded.birth THEN opened_by ELSE excluded.opened_by END",
+                rusqlite::params![profile.id,instance.pid,instance.birth,owner])?;
+        }
+        Ok((state, detail))
     });
+    if config.window_management.auto_arrange
+        && !cancelled()
+        && (selected.is_empty() || run.is_some())
+        && let Ok(statuses) = control::batch(
+            profiles_for(db, config, selected, false)?,
+            config,
+            Operation::Arrange,
+        )
+    {
+        let total = statuses.len();
+        for (index, item) in statuses.into_iter().enumerate() {
+            update(index + 1, total, item);
+        }
+    }
     Ok(())
+}
+
+fn managed(
+    db: &Connection,
+    config: &Config,
+    run: Option<i64>,
+) -> Result<Vec<(i64, String, Result<Profile>)>> {
+    let mut result = Vec::new();
+    for (account, name, profile) in profiles_for(db, config, &[], true)? {
+        let Ok(profile) = profile else {
+            continue;
+        };
+        let registered:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM desktop_managed WHERE account=? AND (?2 IS NULL OR opened_by=?2))",
+            rusqlite::params![account,run],|r|r.get(0))?;
+        if !registered {
+            continue;
+        }
+        let verified = (|| -> Result<Profile> {
+            let (pid, birth): (u32, String) = db.query_row(
+                "SELECT pid,birth FROM desktop_managed WHERE account=?",
+                [account],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            if !processes(&profile)?
+                .iter()
+                .any(|p| p.pid == pid && p.birth == birth && matching(p, &profile))
+            {
+                return Err("Phiên cửa sổ đã kết thúc hoặc đổi định danh".into());
+            }
+            Ok(profile)
+        })();
+        result.push((account, name, verified));
+    }
+    Ok(result)
+}
+
+pub fn close_run(root: &Path, db: &Connection, config: &Config, run: i64) -> Result<Vec<Status>> {
+    let _desktop = lock(root)?;
+    let rows = managed(db, config, Some(run))?;
+    control::batch(rows, config, Operation::Close)
 }
 
 fn launch_rows(
@@ -386,85 +503,83 @@ pub fn navigate(root: &Path, profile: &Profile, link: &str) -> Result<()> {
 }
 
 pub fn capability() -> &'static str {
-    match platform::display_server() {
-        "Win32" => "win32_printwindow",
-        "X11" => "x11_xprop_imagemagick",
-        "Wayland" => "wayland_manual",
-        _ => "unavailable",
+    #[cfg(windows)]
+    return "win32_printwindow";
+    #[cfg(target_os = "linux")]
+    if control::umbriel_socket().is_some() {
+        "umbriel_wayland"
+    } else {
+        "manual"
     }
 }
 
-#[cfg(target_os = "linux")]
-pub fn screenshot(profile: &Profile, expected_title: &str, path: &Path) -> Result<()> {
-    if platform::display_server() != "X11" {
-        return Err(
-            "Wayland chưa cấp nhận diện cửa sổ theo profile. Dùng ảnh PNG chụp thủ công.".into(),
-        );
+fn ensure_supported() -> Result<()> {
+    if capability() == "manual" {
+        return Err("Điều khiển tự động cần Windows hoặc IPC Umbriel Wayland".into());
     }
-    let pids = running(profile)?;
-    let mut root = Command::new("xprop");
-    root.args(["-root", "_NET_CLIENT_LIST"]);
-    let list = String::from_utf8_lossy(&output(&mut root, Duration::from_secs(3))?).into_owned();
-    let mut matches = Vec::new();
-    for window in list
-        .split_whitespace()
-        .map(|piece| piece.trim_end_matches(','))
-    {
-        if !window.starts_with("0x") || !window[2..].chars().all(|ch| ch.is_ascii_hexdigit()) {
-            continue;
-        }
-        let mut property = Command::new("xprop");
-        property.args(["-id", window, "_NET_WM_PID", "_NET_WM_NAME"]);
-        let data = match output(&mut property, Duration::from_secs(2)) {
-            Ok(data) => String::from_utf8_lossy(&data).into_owned(),
-            Err(_) => continue,
-        };
-        if x11_title_matches(&data, &pids, expected_title) {
-            matches.push(window);
-        }
-    }
-    if matches.len() != 1 {
-        return Err("Cần đúng một cửa sổ profile có tiêu đề trùng với nhóm đã chọn".into());
-    }
-    let mut command = Command::new("import");
-    command.args(["-window", matches[0], "-silent"]).arg(path);
-    output(&mut command, Duration::from_secs(12))?;
     Ok(())
 }
 
+pub fn manage(
+    root: &Path,
+    db: &Connection,
+    cfg: &Config,
+    selected: &[i64],
+    action: Operation,
+) -> Result<Vec<Status>> {
+    ensure_supported()?;
+    let _execution = crate::core::lock(root)?;
+    let _desktop = lock(root)?;
+    let rows = if action == Operation::Close {
+        managed(db, cfg, None)?
+    } else {
+        profiles_for(db, cfg, selected, false)?
+    };
+    control::batch(rows, cfg, action)
+}
+
 #[cfg(target_os = "linux")]
-fn x11_title_matches(properties: &str, pids: &[u32], expected_title: &str) -> bool {
-    let pid = properties
-        .lines()
-        .find(|line| line.starts_with("_NET_WM_PID"))
-        .and_then(|line| line.split_once('='))
-        .and_then(|(_, value)| value.trim().parse::<u32>().ok());
-    let title = properties
-        .lines()
-        .find(|line| line.starts_with("_NET_WM_NAME"))
-        .and_then(|line| line.split_once('='))
-        .map(|(_, value)| value.trim().trim_matches('"'));
-    pid.is_some_and(|pid| pids.contains(&pid))
-        && title.is_some_and(|title| {
-            title == expected_title
-                || title.strip_suffix(" – Telegram") == Some(expected_title)
-                || title.strip_suffix(" - Telegram") == Some(expected_title)
-        })
+pub fn screenshot(
+    _profile: &Profile,
+    _expected_title: &str,
+    _path: &Path,
+    _config: &crate::core::Capture,
+) -> Result<()> {
+    Err(
+        "Chưa xác minh được capture riêng cửa sổ trên Umbriel. Dùng ảnh đã đối chiếu thủ công."
+            .into(),
+    )
 }
 
 #[cfg(windows)]
-pub fn screenshot(profile: &Profile, expected_title: &str, path: &Path) -> Result<()> {
-    let pids = running(profile)?
-        .iter()
-        .map(u32::to_string)
-        .collect::<Vec<_>>()
-        .join(",");
-    if pids.is_empty() {
-        return Err("Không thấy tiến trình của profile".into());
+pub fn screenshot(
+    profile: &Profile,
+    expected_title: &str,
+    path: &Path,
+    config: &crate::core::Capture,
+) -> Result<()> {
+    if config.mode == crate::core::CaptureMode::ScreenLayout {
+        return Err(
+            "Chụp chung chưa xác minh được vùng màn hình. Dùng chụp riêng hoặc gắn ảnh thủ công."
+                .into(),
+        );
     }
+    let window = control::checked(profile)?.ok_or("Không thấy cửa sổ của profile")?;
     let mut command = powershell(include_str!("window-screenshot.ps1"));
     command
-        .env("BG_PR3A_WINDOW_PIDS", pids)
+        .env("BG_PR3A_WINDOW_PIDS", window.pid.to_string())
+        .env("BG_PR3A_WINDOW_HANDLE", &window.id)
+        .env("BG_PR3A_WINDOW_BIRTH", &window.birth)
+        .env("BG_PR3A_WINDOW_WIDTH", config.width_px.to_string())
+        .env("BG_PR3A_WINDOW_HEIGHT", config.height_px.to_string())
+        .env(
+            "BG_PR3A_WINDOW_RESTORE",
+            if config.restore_window_geometry {
+                "1"
+            } else {
+                "0"
+            },
+        )
         .env("BG_PR3A_WINDOW_TITLE", expected_title)
         .env("BG_PR3A_WINDOW_OUTPUT", path);
     output(&mut command, Duration::from_secs(15))

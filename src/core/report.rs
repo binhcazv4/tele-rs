@@ -123,8 +123,11 @@ fn selected(
     config: &Config,
 ) -> Result<Vec<(i64, PathBuf)>> {
     let mut stmt=db.prepare("SELECT c.intent,c.path,r.sent FROM captures c JOIN publish_results r ON r.intent=c.intent
-        JOIN publish_intents i ON i.id=c.intent WHERE (?1 IS NULL OR i.run=?1) AND c.status IN ('receipt','verified_manual','manual_required') ORDER BY c.intent")?;
-    let mut rows = stmt.query([run])?;
+        JOIN publish_intents i ON i.id=c.intent WHERE (?1 IS NULL OR i.run=?1) AND (c.status IN ('verified_manual','verified_desktop') OR (?2 AND c.status='receipt')) ORDER BY c.intent")?;
+    let mut rows = stmt.query(params![
+        run,
+        config.capture.mode == super::CaptureMode::Receipt
+    ])?;
     let mut result = vec![];
     while let Some(row) = rows.next()? {
         let sent: DateTime<Utc> = row.get::<_, String>(2)?.parse()?;
@@ -229,7 +232,7 @@ pub fn summary(
     )
 }
 
-fn recipients(db: &Connection) -> Result<(i64, i64)> {
+pub(super) fn recipients(db: &Connection) -> Result<(i64, i64)> {
     Ok(db.query_row("SELECT t.account,t.peer FROM report_target t JOIN report_identity a ON a.account=t.account",[],|r|Ok((r.get(0)?,r.get(1)?)))
         .optional()?.ok_or("Cần xác thực tài khoản và chọn nhóm báo cáo")?)
 }
@@ -734,16 +737,24 @@ fn prepare(root: &Path, db: &mut Connection, config: &Config, batch: Batch<'_>) 
             .chunks(config.capture.windows_per_batch)
             .enumerate()
         {
-            let path = root.join(&config.report.output_directory).join(format!(
-                "{}-{}.png",
-                batch.key.replace(':', "-"),
-                i
-            ));
+            let extension = if config.capture.format == super::ImageFormat::Png {
+                "png"
+            } else {
+                "jpg"
+            };
+            let prepared = batch
+                .run
+                .filter(|_| config.capture.save_combined)
+                .and_then(|run| super::workflow::composite_path(&tx, run, i).ok().flatten());
+            let path = prepared.unwrap_or_else(|| {
+                root.join(&config.report.output_directory).join(format!(
+                    "{}-{}.{extension}",
+                    batch.key.replace(':', "-"),
+                    i
+                ))
+            });
             if !path.exists() {
-                core::montage(
-                    &chunk.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>(),
-                    &path,
-                )?;
+                core::compose(chunk, &path, &config.capture)?;
             }
             let text = chunk
                 .iter()

@@ -1,6 +1,6 @@
 use crate::{
     Result,
-    core::{Config, Mode, PostData, Rendered, capture, log, render, report},
+    core::{Config, Mode, PostData, Rendered, log, render},
     database as db,
     ipc::{Rejection, Telegram},
 };
@@ -175,43 +175,39 @@ pub fn run(
     worker: &mut dyn Telegram,
     run: i64,
 ) -> Result<()> {
+    super::workflow::advance(root, db, config, worker, run, None).map(|_| ())
+}
+
+pub(super) fn publish_only(
+    root: &Path,
+    db: &mut Connection,
+    config: &Config,
+    worker: &mut dyn Telegram,
+    run: i64,
+) -> Result<&'static str> {
     let (plan, state) = db::plan(db, run)?;
-    if state != "approved" || plan.cycle != db::current_cycle(db)? {
+    if !matches!(
+        state.as_str(),
+        "approved" | "partial" | "interrupted" | "blocked"
+    ) || plan.cycle != db::current_cycle(db)?
+    {
         return Err("Lượt hoặc vòng không còn hiệu lực".into());
     }
-    if blocked(db)? {
-        return Err("Tạm dừng do Telegram FloodWait".into());
+    if blocked(db)? || db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM publish_intents WHERE run=? AND state IN ('sending','uncertain'))",
+        [run], |r| r.get::<_,bool>(0),
+    )? {
+        return Err("Đang FloodWait hoặc cần đối soát trước khi gửi tiếp".into());
     }
-    db.execute(
-        "UPDATE runs SET state='running' WHERE id=? AND state='approved'",
-        [run],
-    )?;
-    let _ = log(
-        root,
-        config,
-        Utc::now(),
-        "info",
-        "publish",
-        Some(run),
-        "start",
-    );
+    db.execute("UPDATE runs SET state='running' WHERE id=?", [run])?;
     let result = execute(root, db, config, worker, run, &plan);
-    let state = result.as_ref().map(|state| *state).unwrap_or("interrupted");
+    let state = match result.as_ref() {
+        Ok(&"completed") => "partial",
+        Ok(state) => *state,
+        Err(_) => "interrupted",
+    };
     db.execute("UPDATE runs SET state=? WHERE id=?", params![state, run])?;
-    let _ = log(
-        root,
-        config,
-        Utc::now(),
-        "info",
-        "publish",
-        Some(run),
-        state,
-    );
-    if config.report.enabled && config.report.timing != super::ReportTiming::Daily && result.is_ok()
-    {
-        let _ = report::after_run(root, db, config, worker, run);
-    }
-    result.map(|_| ())
+    result
 }
 
 fn execute(
@@ -222,7 +218,9 @@ fn execute(
     run: i64,
     plan: &Plan,
 ) -> Result<&'static str> {
-    for (index, entry) in plan.entries.iter().enumerate() {
+    for entry in &plan.entries {
+        if db.query_row("SELECT EXISTS(SELECT 1 FROM publish_intents WHERE run=? AND peer=? AND state='confirmed')",
+            params![run,entry.peer],|r|r.get::<_,bool>(0))? { continue; }
         if blocked(db)? {
             return Ok("blocked");
         }
@@ -248,7 +246,9 @@ fn execute(
         let Some(source) = source else {
             return Ok("blocked");
         };
-        if db::used_in_cycle(&tx, plan.cycle, entry.peer)? {
+        let known_unsent:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM publish_intents WHERE run=? AND cycle=? AND peer=? AND state='failed')",
+            params![run,plan.cycle,entry.peer],|r|r.get(0))?;
+        if !known_unsent && db::used_in_cycle(&tx, plan.cycle, entry.peer)? {
             return Ok("blocked");
         }
         let used:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM publish_intents i JOIN post_versions original ON original.id=i.version
@@ -258,7 +258,7 @@ fn execute(
             return Ok("blocked");
         }
         tx.execute("INSERT INTO publish_intents(run,cycle,peer,version,state) VALUES (?,?,?,?,'sending')
-            ON CONFLICT(cycle,peer) DO UPDATE SET run=excluded.run,version=excluded.version,state='sending' WHERE state='cancelled'",
+            ON CONFLICT(cycle,peer) DO UPDATE SET run=excluded.run,version=excluded.version,state='sending' WHERE state='cancelled' OR (publish_intents.run=excluded.run AND state='failed')",
             params![run,plan.cycle,entry.peer,entry.version])?;
         let intent: i64 = tx.query_row(
             "SELECT id FROM publish_intents WHERE cycle=? AND peer=?",
@@ -271,12 +271,13 @@ fn execute(
             Ok(info) if info["message"].as_i64().is_some_and(|n| n > 0) => {
                 let tx = db.transaction()?;
                 tx.execute(
-                    "INSERT INTO publish_results(intent,message,sent,link) VALUES (?,?,?,?)",
+                    "INSERT INTO publish_results(intent,message,sent,link,topic) VALUES (?,?,?,?,?)",
                     params![
                         intent,
                         info["message"].as_i64(),
                         Utc::now().to_rfc3339(),
-                        info["link"].as_str().unwrap_or("")
+                        info["link"].as_str().unwrap_or(""),
+                        info["topic"].as_i64()
                     ],
                 )?;
                 tx.execute(
@@ -293,14 +294,6 @@ fn execute(
                     Some(run),
                     "confirmed",
                 );
-                if config.capture.enabled {
-                    let _ = capture(root, db, config, intent);
-                }
-                if config.report.enabled
-                    && config.report.timing == super::ReportTiming::AfterCapture
-                {
-                    let _ = report::after_capture(root, db, config, worker, run, intent, index);
-                }
             }
             error => {
                 let mut state = "uncertain";

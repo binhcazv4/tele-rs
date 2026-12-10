@@ -26,13 +26,35 @@ missed_run = "skip"
 
 [capture]
 enabled = true
-mode = "desktop_when_supported"
+mode = "individual_composite"
 windows_per_batch = 5
 output_directory = "screenshots"
+width_px = 900
+height_px = 700
+composite_layout = "2-3"
+composite_gap_px = 0
+composite_background = "#000000"
+format = "png"
+save_individual = true
+save_combined = true
+auto_open = true
+close_auto_opened_after_run = false
+restore_window_geometry = true
 
 [ui]
 inspector_width = 340
 tray_enabled = false
+manual_steps_expanded = false
+start_button_height_logical_px = 40
+
+[window_management]
+auto_arrange = true
+layout = "auto"
+monitor = "current"
+gap_logical_px = 6
+reuse_existing = true
+custom_layouts = []
+custom_name = ""
 
 [logging]
 level = "info"

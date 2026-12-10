@@ -13,9 +13,13 @@ pub fn connect(root: &Path) -> Result<Connection> {
     db.busy_timeout(Duration::from_secs(5))?;
     db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
     let before = db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
-    if (1..4).contains(&before) {
+    if (1..5).contains(&before) {
         // VACUUM copies committed database pages, including pages still in WAL.
-        let backup = root.join(format!("state-before-schema-4-v{before}.db"));
+        let backup = root.join(if before < 4 {
+            format!("state-before-schema-4-v{before}.db")
+        } else {
+            format!("state-before-schema-5-v{before}.db")
+        });
         if !backup.exists() {
             let file = tempfile::NamedTempFile::new_in(root)?;
             db.execute(
@@ -37,7 +41,7 @@ pub fn connect(root: &Path) -> Result<Connection> {
             tx.execute_batch(include_str!("report.sql"))?;
         }
         1 => tx.execute_batch(include_str!("report.sql"))?,
-        2..=4 => (),
+        2..=5 => (),
         _ => return Err("Phiên bản dữ liệu chưa được hỗ trợ".into()),
     }
     if version < 3 {
@@ -47,6 +51,9 @@ pub fn connect(root: &Path) -> Result<Connection> {
     }
     if version < 4 {
         tx.execute_batch(include_str!("v4.sql"))?;
+    }
+    if version < 5 {
+        tx.execute_batch(include_str!("v5.sql"))?;
     }
     tx.commit()?;
     Ok(db)
@@ -246,6 +253,7 @@ pub fn recover(db: &mut Connection) -> Result<()> {
         "UPDATE reports SET status='uncertain' WHERE status='sending'",
         [],
     )?;
+    tx.execute("UPDATE run_steps SET state='interrupted',detail='Phiên trước bị gián đoạn' WHERE state='running'", [])?;
     tx.commit()?;
     Ok(())
 }

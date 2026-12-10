@@ -2,6 +2,14 @@
 
 
 
+
+## 2.2.0
+
+- Command Center có bước thu gọn, checkpoint SQLite và tiếp tục theo run ID.
+- Bố cục cửa sổ Windows/Umbriel và tùy chọn đóng bình thường theo định danh tiến trình.
+- Ghép PNG/JPEG theo pixel thật, manifest theo tin nhắn và phiên bản ảnh riêng.
+- Giữ cấu hình 2.1.1 và chuyển SQLite lên schema 5, sao lưu trước nâng cấp.
+
 ## 2.1.1
 
 - Sửa URI đọc session Windows cho đường dẫn canonical, thêm probe schema 7/8 từ runtime trong gói.

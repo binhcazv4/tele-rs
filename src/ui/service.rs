@@ -38,8 +38,12 @@ pub enum Task {
     Target(String),
     Test,
     TestReport(Vec<PathBuf>, String),
-    Desktop(Option<i64>, std::sync::Arc<std::sync::atomic::AtomicBool>),
+    Desktop(Vec<i64>, std::sync::Arc<std::sync::atomic::AtomicBool>),
     CaptureTest(i64, String, bool),
+    PublicationCapture(i64, bool),
+    MonitorList,
+    ManageDesktop(Vec<i64>, desktop::Operation),
+    Workflow(Option<i64>, Option<core::workflow::Step>),
     Retry(i64),
     SelectedReport(report::SelectedReport),
 }
@@ -52,6 +56,7 @@ pub enum Reply {
     Started,
     DesktopProgress(usize, usize, desktop::Status),
     DesktopDone,
+    Monitors(Vec<desktop::Monitor>),
     CaptureTest(core::independent::Captured),
 }
 
@@ -118,7 +123,7 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                             &root,
                             &db,
                             &config,
-                            *selected,
+                            selected,
                             || cancel.load(std::sync::atomic::Ordering::Relaxed),
                             |done, total, item| {
                                 let _ = reply.send(Reply::DesktopProgress(done, total, item));
@@ -128,6 +133,27 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                         let _ = reply.send(Reply::DesktopDone);
                         context.request_repaint();
                         return result.map(|_| None);
+                    }
+                    Some(Task::MonitorList) => {
+                        return Ok(Some(Reply::Monitors(desktop::monitors()?)));
+                    }
+                    Some(Task::PublicationCapture(intent, confirmed)) => {
+                        let _lock = core::lock(&root)?;
+                        let path = core::independent::publication(
+                            &root, &db, &config, *intent, *confirmed,
+                        )?;
+                        return Ok(Some(Reply::Message(path.map_or(
+                            "Đã yêu cầu mở bài. Đối chiếu đúng tin và tài khoản trước khi chụp.".into(),
+                            |path| format!("Đã lưu ảnh đã đối chiếu · {}",path.display())
+                        ))));
+                    }
+                    Some(Task::ManageDesktop(selected, operation)) => {
+                        let items = desktop::manage(&root, &db, &config, selected, *operation)?;
+                        let count = items.len();
+                        for (index, item) in items.into_iter().enumerate() {
+                            let _ = reply.send(Reply::DesktopProgress(index + 1, count, item));
+                        }
+                        return Ok(Some(Reply::DesktopDone));
                     }
                     Some(Task::CaptureTest(account, link, true)) => {
                         return Ok(Some(Reply::CaptureTest(core::independent::capture(
@@ -228,12 +254,22 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                         results.join("\n")
                     }
                     Some(Task::Start) => {
-                        let run = core::daily::prepare(&mut db, &config)?;
+                        let run = core::workflow::prepare(&mut db, &config)?;
                         let _ = reply.send(Reply::Started);
                         context.request_repaint();
                         core::run(&root, &mut db, &config, worker, run)?;
                         let (_, state) = database::plan(&db, run)?;
                         format!("Lượt {run} · {state}")
+                    }
+                    Some(Task::Workflow(run, step)) => {
+                        let run = match run {
+                            Some(id) => id,
+                            None => core::workflow::prepare(&mut db, &config)?,
+                        };
+                        if step != Some(core::workflow::Step::Prepare) {
+                            core::workflow::advance(&root, &mut db, &config, worker, run, step)?;
+                        }
+                        format!("Đã xử lý các bước của lượt {run}")
                     }
                     Some(Task::Reconcile(intent, message)) => {
                         core::reconcile_publication(
@@ -275,6 +311,9 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                         | Task::ConfigChanged
                         | Task::HistoryExport(..)
                         | Task::Desktop(..)
+                        | Task::ManageDesktop(..)
+                        | Task::PublicationCapture(..)
+                        | Task::MonitorList
                         | Task::CaptureTest(..),
                     ) => {
                         unreachable!()

@@ -14,6 +14,8 @@ pub struct Config {
     pub posts: Posts,
     pub schedule: Schedule,
     pub capture: Capture,
+    #[serde(default)]
+    pub window_management: WindowManagement,
     pub ui: Ui,
     pub logging: Logging,
     pub worker: Worker,
@@ -105,18 +107,82 @@ pub enum Missed {
     CatchUp,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Capture {
     pub enabled: bool,
     pub mode: CaptureMode,
     pub windows_per_batch: usize,
     pub output_directory: String,
+    pub width_px: u32,
+    pub height_px: u32,
+    pub composite_layout: super::layout::Layout,
+    pub composite_gap_px: u32,
+    pub composite_background: String,
+    pub format: ImageFormat,
+    pub save_individual: bool,
+    pub save_combined: bool,
+    pub auto_open: bool,
+    pub close_auto_opened_after_run: bool,
+    pub restore_window_geometry: bool,
+}
+impl Default for Capture {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            mode: CaptureMode::IndividualComposite,
+            windows_per_batch: 5,
+            output_directory: "screenshots".into(),
+            width_px: 900,
+            height_px: 700,
+            composite_layout: super::layout::Layout::TwoThree,
+            composite_gap_px: 0,
+            composite_background: "#000000".into(),
+            format: ImageFormat::Png,
+            save_individual: true,
+            save_combined: true,
+            auto_open: true,
+            close_auto_opened_after_run: false,
+            restore_window_geometry: true,
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CaptureMode {
-    DesktopWhenSupported,
+    #[serde(alias = "desktop_when_supported")]
+    IndividualComposite,
+    ScreenLayout,
     Receipt,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageFormat {
+    Png,
+    Jpeg,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WindowManagement {
+    pub auto_arrange: bool,
+    pub layout: super::layout::Layout,
+    pub monitor: String,
+    pub gap_logical_px: u32,
+    pub reuse_existing: bool,
+    pub custom_layouts: Vec<super::layout::CustomLayout>,
+    pub custom_name: String,
+}
+impl Default for WindowManagement {
+    fn default() -> Self {
+        Self {
+            auto_arrange: true,
+            layout: super::layout::Layout::Auto,
+            monitor: "current".into(),
+            gap_logical_px: 6,
+            reuse_existing: true,
+            custom_layouts: Vec::new(),
+            custom_name: String::new(),
+        }
+    }
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -124,6 +190,13 @@ pub struct Ui {
     pub inspector_width: f32,
     #[serde(default)]
     pub tray_enabled: bool,
+    #[serde(default)]
+    pub manual_steps_expanded: bool,
+    #[serde(default = "start_height")]
+    pub start_button_height_logical_px: u32,
+}
+fn start_height() -> u32 {
+    40
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -160,6 +233,18 @@ impl Config {
             || self.campaign.groups_per_run > 10_000
             || self.capture.windows_per_batch == 0
             || self.capture.windows_per_batch > 20
+            || !(160..=4096).contains(&self.capture.width_px)
+            || !(120..=4096).contains(&self.capture.height_px)
+            || self.capture.composite_gap_px > 256
+            || super::parse_background(&self.capture.composite_background).is_err()
+            || self.window_management.gap_logical_px > 100
+            || !(36..=44).contains(&self.ui.start_button_height_logical_px)
+            || self.window_management.custom_layouts.iter().any(|item| {
+                item.name.trim().is_empty()
+                    || item.slots.is_empty()
+                    || item.slots.len() > 40
+                    || !item.slots.iter().all(|slot| slot.valid())
+            })
             || !(200.0..=900.0).contains(&self.ui.inspector_width)
             || self.schedule.times.is_empty()
             || self.schedule.times.len() > 48

@@ -59,22 +59,21 @@ pub fn display_server() -> &'static str {
 }
 
 pub fn desktop_executable(profile: &Path, configured: &str) -> Option<PathBuf> {
-    if configured != "auto" {
-        return Some(PathBuf::from(configured)).filter(|p| p.is_file());
-    }
     if cfg!(windows) {
-        let base = [env::var_os("APPDATA"), env::var_os("LOCALAPPDATA")];
-        return [
-            Some(profile.join("Telegram.exe")),
-            profile.parent().map(|p| p.join("Telegram.exe")),
-        ]
-        .into_iter()
-        .chain(
-            base.into_iter()
-                .map(|p| p.map(|x| PathBuf::from(x).join("Telegram Desktop/Telegram.exe"))),
-        )
-        .flatten()
-        .find(|p| p.is_file());
+        let local = profile.join("Telegram.exe");
+        if local.is_file() {
+            return Some(local);
+        }
+        return (configured != "auto")
+            .then(|| PathBuf::from(configured))
+            .filter(|path| path.is_file());
+    }
+    if configured != "auto" {
+        return Some(PathBuf::from(configured)).filter(|path| path.is_file());
+    }
+    let installed = PathBuf::from("/usr/bin/Telegram");
+    if installed.is_file() {
+        return Some(installed);
     }
     env::var_os("PATH")
         .into_iter()
