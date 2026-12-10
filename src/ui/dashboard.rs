@@ -21,6 +21,9 @@ pub(super) struct Dashboard {
 }
 
 impl Dashboard {
+    pub(super) fn next_schedule(&self) -> &str {
+        &self.next
+    }
     pub(super) fn queue_size(&self) -> usize {
         self.queued.max(0) as usize
     }
@@ -46,7 +49,7 @@ impl Dashboard {
         let saved = count(
             "SELECT count(*) FROM captures WHERE status IN ('verified_manual','verified_desktop')",
         )?;
-        let expected = count("SELECT count(*) FROM publish_results")?;
+        let expected = count("SELECT count(*) FROM captures")?;
         let sent = count("SELECT count(*) FROM reports WHERE status='sent'")?;
         let reports = count("SELECT count(*) FROM reports")?;
         let last: Option<(i64, String, String)> = db.query_row(

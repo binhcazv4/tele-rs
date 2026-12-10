@@ -25,10 +25,12 @@ pub enum Task {
         join: bool,
     },
     Start,
+    Reconcile(i64, i64),
     Preview,
     Approve(core::daily::Review),
     Scan(PathBuf),
     ConfigChanged,
+    HistoryExport(PathBuf, Vec<report::Published>),
     Qr,
     Password(String),
     Logout,
@@ -91,6 +93,10 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                     ))));
                 }
                 let config = Config::load(&root)?;
+                if let Some(Task::HistoryExport(path, rows)) = &task {
+                    report::export_publications(path, &config, rows)?;
+                    return Ok(Some(Reply::Message("Đã xuất lịch sử CSV".into())));
+                }
                 if task.is_none()
                     && qr_lock.is_none()
                     && !config.schedule.enabled
@@ -195,6 +201,12 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                         let (_, state) = database::plan(&db, run)?;
                         format!("Lượt {run} · {state}")
                     }
+                    Some(Task::Reconcile(intent, message)) => {
+                        core::reconcile_publication(
+                            &root, &mut db, &config, worker, intent, message,
+                        )?;
+                        format!("Đã xác nhận bài #{intent} trên Telegram")
+                    }
                     Some(Task::Target(link)) => {
                         report::set_target(&db, worker, &link, config.report.as_file)?;
                         "Đã xác minh và lưu nhóm nhận".into()
@@ -216,7 +228,8 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                         | Task::Scan(_)
                         | Task::Preview
                         | Task::Approve(..)
-                        | Task::ConfigChanged,
+                        | Task::ConfigChanged
+                        | Task::HistoryExport(..),
                     ) => {
                         unreachable!()
                     }

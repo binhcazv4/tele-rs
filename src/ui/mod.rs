@@ -127,6 +127,7 @@ struct App {
     saved_ui: UiState,
     confirm: bool,
     new_cycle: bool,
+    schedule_new_cycle: bool,
     schedule_mode: usize,
     schedule_date: NaiveDate,
     schedule_days: [bool; 7],
@@ -142,6 +143,11 @@ struct App {
     test_allowed: bool,
     report_preview: bool,
     log_search: String,
+    history_day: String,
+    history_run: String,
+    export_rows: Vec<report::Published>,
+    reconcile_intent: i64,
+    reconcile_message: i64,
     log_selected: std::collections::BTreeSet<i64>,
     selected_report: Option<report::SelectedReport>,
     day: String,
@@ -233,6 +239,16 @@ impl App {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
+        let approved_schedule = scheduler::active(&db).ok().flatten();
+        let mut schedule_days = [true, true, true, true, true, false, false];
+        let (schedule_mode, schedule_date) = match approved_schedule.as_ref().map(|s| &s.kind) {
+            Some(scheduler::ScheduleKind::OneShot { date }) => (0, *date),
+            Some(scheduler::ScheduleKind::DaysOfWeek { days }) => {
+                schedule_days = std::array::from_fn(|i| days.contains(&(i as u32 + 1)));
+                (2, today)
+            }
+            _ => (1, today),
+        };
         Self {
             tray: None,
             picker: None,
@@ -290,9 +306,10 @@ impl App {
             saved_ui,
             confirm: false,
             new_cycle: false,
-            schedule_mode: 0,
-            schedule_date: today,
-            schedule_days: [true, true, true, true, true, false, false],
+            schedule_mode,
+            schedule_date,
+            schedule_days,
+            schedule_new_cycle: approved_schedule.is_some_and(|s| s.new_cycle),
             schedule_approval: false,
             capture_id: 0,
             capture_path: String::new(),
@@ -304,6 +321,11 @@ impl App {
             test_allowed: false,
             report_preview: false,
             log_search: String::new(),
+            history_day: String::new(),
+            history_run: String::new(),
+            export_rows: Vec::new(),
+            reconcile_intent: 0,
+            reconcile_message: 0,
             log_selected: Default::default(),
             selected_report: None,
             day,
@@ -1160,6 +1182,11 @@ impl App {
     }
     fn schedule(&mut self, ui: &mut egui::Ui) {
         ui.checkbox(&mut self.cfg.schedule.enabled, "Bật lịch chạy");
+        ui.label(format!(
+            "{} · {}",
+            self.metrics.next_schedule(),
+            self.cfg.local(Utc::now()).format("UTC%:z")
+        ));
         components::segmented(
             ui,
             &mut self.schedule_mode,
@@ -1224,7 +1251,10 @@ impl App {
                 ],
             );
         });
-        let _ = ui.checkbox(&mut self.new_cycle, "Mở vòng mới cho từng khung đã duyệt");
+        let _ = ui.checkbox(
+            &mut self.schedule_new_cycle,
+            "Mở vòng mới cho từng khung đã duyệt",
+        );
         ui.checkbox(
             &mut self.schedule_approval,
             "Duyệt trước nhóm có quyền và bài hợp lệ trong kho",
@@ -1257,9 +1287,11 @@ impl App {
                 };
                 self.cfg.schedule.times = self.schedule_times.clone();
                 self.cfg.save(&self.root)?;
-                scheduler::approve(&mut self.db, &self.cfg, kind, self.new_cycle)
+                scheduler::approve(&mut self.db, &self.cfg, kind, self.schedule_new_cycle)
             })();
             self.outcome(result, "Đã lưu lịch đã duyệt");
+            let _ = self.tx.send(Task::ConfigChanged);
+            self.refreshed = None;
             self.schedule_approval = false;
         }
         if ui.button("Hủy lịch đã duyệt").clicked() {
@@ -1269,6 +1301,7 @@ impl App {
                     .map_err(Into::into),
                 "Đã hủy lịch",
             );
+            self.refreshed = None;
         }
     }
     fn publish(&mut self, ui: &mut egui::Ui) {
@@ -1546,6 +1579,10 @@ impl App {
                 })();
                 self.outcome(result, "Đã xuất preset");
             }
+            Pick::HistoryExport => {
+                let rows = std::mem::take(&mut self.export_rows);
+                self.task(Task::HistoryExport(first.clone(), rows));
+            }
             Pick::Import => self.import = text,
             Pick::ReportDir => self.cfg.report.output_directory = text,
             Pick::Media => {
@@ -1601,7 +1638,45 @@ impl App {
     }
 
     fn publication_log(&mut self, ui: &mut egui::Ui) {
-        let records = match report::recent_publications(&self.db) {
+        let uncertain = core::uncertain_publications(&self.db).unwrap_or_default();
+        if !uncertain.is_empty() {
+            ui.collapsing(format!("Cần đối soát · {} bài", uncertain.len()), |ui| {
+                for (intent, run, peer) in &uncertain {
+                    ui.radio_value(&mut self.reconcile_intent, *intent, format!("#{intent} · lượt {run} · nhóm {peer}"));
+                }
+                ui.label("Mở nhóm tương ứng và lấy ID tin đã đăng. Có thể đối soát bài văn bản do chính tài khoản gửi.");
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(egui::DragValue::new(&mut self.reconcile_message).range(0..=i32::MAX as i64).prefix("ID tin "));
+                    if ui.add_enabled(
+                        uncertain.iter().any(|row| row.0 == self.reconcile_intent) && self.reconcile_message > 0,
+                        egui::Button::new("Đối soát trên Telegram"),
+                    ).clicked() {
+                        self.task(Task::Reconcile(self.reconcile_intent, self.reconcile_message));
+                    }
+                });
+            });
+        }
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.history_day)
+                    .hint_text("Ngày · YYYY-MM-DD")
+                    .desired_width(106.),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut self.history_run)
+                    .hint_text("ID lượt")
+                    .desired_width(62.),
+            );
+        });
+        let day = self.history_day.trim().parse::<NaiveDate>().ok();
+        let run = self.history_run.trim().parse::<i64>().ok();
+        if (!self.history_day.trim().is_empty() && day.is_none())
+            || (!self.history_run.trim().is_empty() && run.is_none())
+        {
+            components::error(ui, "Nhập ngày theo YYYY-MM-DD và ID lượt là số.");
+            return;
+        }
+        let records = match report::publications(&self.db, &self.cfg, day, run) {
             Ok(records) => records,
             Err(error) => {
                 ui.colored_label(egui::Color32::LIGHT_RED, error.to_string());
@@ -1639,6 +1714,13 @@ impl App {
                 self.selected_report = None;
             }
         });
+        if ui
+            .add_enabled(!records.is_empty(), egui::Button::new("Xuất CSV…"))
+            .clicked()
+        {
+            self.export_rows = records.iter().map(|item| (*item).clone()).collect();
+            self.pick(Pick::HistoryExport, ui.ctx());
+        }
         if records.is_empty() {
             ui.label(RichText::new("Không có bài đã đăng trong danh sách.").color(bento::MUTED));
         }
@@ -2145,7 +2227,13 @@ fn local_state(state: &str) -> &str {
         "member" => "Đã tham gia",
         "not_member" => "Chưa tham gia",
         "unknown" => "Chưa xác minh",
-        "queued" => "Đang chờ",
+        "queued" | "pending" => "Đang chờ",
+        "completed" => "Hoàn tất",
+        "running" => "Đang chạy",
+        "blocked" => "Đã chặn",
+        "interrupted" => "Gián đoạn",
+        "stopped" => "Đã dừng",
+        "unverified" => "Chưa xác minh",
         "sending" => "Đang gửi",
         "sent" | "confirmed" => "Đã xác nhận",
         "uncertain" => "Cần đối soát",
@@ -2158,10 +2246,10 @@ fn button_primary(label: &str) -> egui::Button<'_> {
     egui::Button::new(
         RichText::new(label)
             .strong()
-            .color(Color32::from_rgb(232, 255, 245)),
+            .color(Color32::from_rgb(11, 36, 27)),
     )
-    .fill(Color32::from_rgb(26, 99, 79))
-    .stroke(egui::Stroke::new(1., Color32::from_rgb(52, 143, 113)))
+    .fill(bento::ACCENT)
+    .stroke(egui::Stroke::new(1., bento::ACCENT))
 }
 
 impl eframe::App for App {

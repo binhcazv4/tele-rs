@@ -334,3 +334,95 @@ fn execute(
     }
     Ok("completed")
 }
+
+pub fn uncertain_publications(db: &Connection) -> Result<Vec<(i64, i64, i64)>> {
+    let mut query = db.prepare(
+        "SELECT id,run,peer FROM publish_intents WHERE state='uncertain' ORDER BY id DESC LIMIT 50",
+    )?;
+    Ok(query
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn reconcile_publication(
+    root: &Path,
+    db: &mut Connection,
+    config: &Config,
+    worker: &mut dyn Telegram,
+    intent: i64,
+    message: i64,
+) -> Result<()> {
+    if !(1..=i32::MAX as i64).contains(&message) || blocked(db)? {
+        return Err("ID tin không hợp lệ hoặc đang chờ hết FloodWait".into());
+    }
+    let (run, peer, version): (i64, i64, i64) = db.query_row(
+        "SELECT run,peer,version FROM publish_intents WHERE id=? AND state='uncertain'",
+        [intent],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let (plan, _) = db::plan(db, run)?;
+    let entry = plan
+        .entries
+        .iter()
+        .find(|e| e.peer == peer && e.version == version)
+        .ok_or("Thiếu kế hoạch đã lưu")?;
+    if !entry.rendered.media.is_empty() {
+        return Err(
+            "Bài có media cần đối chiếu thủ công. Kết quả vẫn được giữ để chống đăng trùng.".into(),
+        );
+    }
+    let source: String = db.query_row(
+        "SELECT a.source FROM accounts a JOIN group_permissions p ON p.account=a.id JOIN groups g ON p.group_id=g.id
+         WHERE p.id=? AND p.active=1 AND a.id=? AND g.peer=? AND a.ready=1",
+        params![entry.permission,entry.account,peer], |r| r.get(0),
+    ).optional()?.ok_or("Quyền đăng gốc không còn hiệu lực")?;
+    let result = worker.call(json!({
+        "op":"publication_check","source":source,"account":entry.account,"peer":peer,
+        "message":message,"html":entry.rendered.html,"earliest":plan.created.timestamp()
+    }));
+    let info = match result {
+        Ok(info) => info,
+        Err(e) => {
+            register_flood(db, e.as_ref())?;
+            return Err(e);
+        }
+    };
+    if info["message"].as_i64() != Some(message) {
+        return Err("Không tìm được tin khớp tác giả, nội dung và thời gian trong nhóm gốc".into());
+    }
+    let sent: DateTime<Utc> = info["sent"]
+        .as_str()
+        .ok_or("Thiếu thời điểm tin")?
+        .parse()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM publish_results r JOIN publish_intents i ON i.id=r.intent WHERE i.peer=? AND r.message=?)",
+        params![peer,message], |r| r.get::<_,bool>(0),
+    )? {
+        return Err("Tin này đã thuộc một bài đăng trong lịch sử".into());
+    }
+    tx.execute(
+        "INSERT INTO publish_results(intent,message,sent,link) VALUES (?,?,?,?)",
+        params![
+            intent,
+            message,
+            sent.to_rfc3339(),
+            info["link"].as_str().unwrap_or_default()
+        ],
+    )?;
+    tx.execute(
+        "UPDATE publish_intents SET state='confirmed' WHERE id=? AND state='uncertain'",
+        [intent],
+    )?;
+    tx.commit()?;
+    let _ = log(
+        root,
+        config,
+        Utc::now(),
+        "info",
+        "publish",
+        Some(run),
+        "reconciled",
+    );
+    Ok(())
+}

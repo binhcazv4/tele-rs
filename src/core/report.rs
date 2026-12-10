@@ -486,7 +486,7 @@ pub fn test(
 }
 
 /// One entry for a post confirmed by Telegram, using its stored publication version.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Published {
     pub id: i64,
     pub sent: DateTime<Utc>,
@@ -526,6 +526,58 @@ pub fn recent_publications(db: &Connection) -> Result<Vec<Published>> {
     Ok(query
         .query_map([], published_row)?
         .collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn publications(
+    db: &Connection,
+    config: &Config,
+    day: Option<chrono::NaiveDate>,
+    run: Option<i64>,
+) -> Result<Vec<Published>> {
+    let offset = config.local(Utc::now());
+    let date_range = day.map(|day| {
+        let local = |d: chrono::NaiveDate| {
+            d.and_hms_opt(0, 0, 0)
+                .and_then(|n| n.and_local_timezone(offset.timezone()).earliest())
+                .map(|t| t.with_timezone(&Utc).timestamp())
+        };
+        (local(day), day.succ_opt().and_then(local))
+    });
+    let (lower, upper) = date_range.unwrap_or((None, None));
+    let statement = format!(
+        "{PUBLICATIONS} WHERE (?1 IS NULL OR i.run=?1)
+        AND (?2 IS NULL OR unixepoch(r.sent)>=?2) AND (?3 IS NULL OR unixepoch(r.sent)<?3)
+        ORDER BY r.intent DESC LIMIT 250"
+    );
+    let mut query = db.prepare(&statement)?;
+    Ok(query
+        .query_map(params![run, lower, upper], published_row)?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn export_publications(path: &Path, config: &Config, rows: &[Published]) -> Result<()> {
+    let mut writer = csv::Writer::from_writer(Vec::new());
+    writer.write_record(["intent", "run", "group", "post", "sent", "link", "capture"])?;
+    let text_cell = |text: &str| {
+        if text.trim_start().starts_with(['=', '+', '-', '@']) {
+            format!("'{text}")
+        } else {
+            text.to_owned()
+        }
+    };
+    for row in rows {
+        writer.serialize((
+            row.id,
+            row.run,
+            text_cell(&row.group),
+            text_cell(&row.post),
+            config.local(row.sent).to_rfc3339(),
+            text_cell(&row.link),
+            text_cell(&row.image),
+        ))?;
+    }
+    core::atomic(path, &writer.into_inner()?)?;
+    Ok(())
 }
 
 #[derive(Clone)]

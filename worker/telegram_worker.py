@@ -247,6 +247,21 @@ class Service:
             if report:
                 await self.target(client, group["peer"], media=True, document=req.get("document", False))
             return group
+        if op == "publication_check":
+            from telethon.extensions import html
+            entity = await client.get_entity(req["peer"])
+            if utils.get_peer_id(entity) != req["peer"]:
+                raise PermissionError()
+            message = await client.get_messages(entity, ids=req["message"])
+            expected, entities = html.parse(req["html"])
+            if (not message or not message.out or message.sender_id != me.id or
+                    message.date.timestamp() < req["earliest"] or message.raw_text != expected or
+                    not all(e in (message.entities or []) for e in entities)):
+                return {}
+            username = getattr(entity, "username", None)
+            link = (f"https://t.me/{username}/{message.id}" if username
+                    else f"https://t.me/c/{entity.id}/{message.id}" if req["peer"] < -1000000000000 else "")
+            return {"message": message.id, "sent": message.date.isoformat(), "link": link}
         if op == "report_check":
             entity = await client.get_entity(req["peer"])
             async for message in client.iter_messages(entity, from_user="me", search=req["marker"], limit=30):

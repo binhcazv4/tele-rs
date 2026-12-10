@@ -35,6 +35,10 @@ enum Action {
         #[arg(long)]
         confirm: bool,
     },
+    Reconcile {
+        intent: i64,
+        message: i64,
+    },
     Pause,
     Resume,
     Stop,
@@ -256,6 +260,13 @@ fn run_cli() -> Result<()> {
             if state != "completed" {
                 return Err("Lượt chưa hoàn thành toàn bộ. Xem history/logs.".into());
             }
+        }
+        Action::Reconcile { intent, message } => {
+            let _guard = core::lock(&root)?;
+            db::recover(&mut db)?;
+            let mut worker = Worker::start(&root, &cfg)?;
+            core::reconcile_publication(&root, &mut db, &cfg, &mut worker, intent, message)?;
+            output(&json!({"intent":intent,"message":message,"state":"confirmed"}))?;
         }
         Action::Pause => output(&json!({"affected":db::control(&db,"pause")?}))?,
         Action::Resume => output(&json!({"affected":db::control(&db,"go")?}))?,

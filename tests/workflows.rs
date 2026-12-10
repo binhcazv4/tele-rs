@@ -195,6 +195,7 @@ fn schedule_slots_are_local_and_skip_missed() -> Result<()> {
         mode: core::Mode::SamePost,
         approved: now - chrono::Duration::days(1),
         new_cycle: false,
+        preset: None,
     };
     assert_eq!(
         approved.due(now).unwrap(),
@@ -548,9 +549,46 @@ fn migration_adds_order_and_preserves_existing_records() -> Result<()> {
     assert_eq!(db::accounts(&db)?[0].source, "old.session");
     assert!(!db::accounts(&db)?[0].enabled);
     assert_eq!(db::groups(&db)?[0].notes, "Ghi chú");
+    let backup = rusqlite::Connection::open(root.path().join("state-before-schema-4-v3.db"))?;
+    assert_eq!(
+        backup.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
+        3
+    );
+    assert_eq!(
+        backup.query_row("SELECT notes FROM groups WHERE id=9", [], |r| r
+            .get::<_, String>(0))?,
+        "Ghi chú"
+    );
+
     db::List::Groups.reorder(&mut db, &[9])?;
     drop(db);
     let db = db::connect(root.path())?;
     assert_eq!(db::List::Groups.order(&db)?, vec![9]);
+    Ok(())
+}
+
+#[test]
+fn reconcile_text_updates_existing_intent_without_resend() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let cfg = Config::load(root.path())?;
+    let mut db = fixture(root.path())?;
+    let plan = core::preview(&db, &cfg, Utc::now())?;
+    let run = db::save_plan(&db, &plan)?;
+    let mut telegram = Mock::default();
+    telegram.replies.push_back(Err("connection lost".into()));
+    core::run(root.path(), &mut db, &cfg, &mut telegram, run)?;
+    let (intent, _, peer) = core::uncertain_publications(&db)?[0];
+    telegram.replies.push_back(Ok(json!({})));
+    assert!(
+        core::reconcile_publication(root.path(), &mut db, &cfg, &mut telegram, intent, 42).is_err()
+    );
+    telegram.replies.push_back(Ok(
+        json!({"message":42,"sent":Utc::now(),"link":"https://t.me/teamone/42"}),
+    ));
+    core::reconcile_publication(root.path(), &mut db, &cfg, &mut telegram, intent, 42)?;
+    assert!(core::uncertain_publications(&db)?.is_empty());
+    assert_eq!(telegram.calls[1]["op"], "publication_check");
+    assert_eq!(telegram.calls[2]["peer"], peer);
+    assert_eq!(report::recent_publications(&db)?.len(), 1);
     Ok(())
 }

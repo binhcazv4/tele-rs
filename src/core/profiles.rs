@@ -46,13 +46,16 @@ pub fn scan(parent: &Path) -> Result<Vec<Profile>> {
             if Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
                 .and_then(|db| {
                     db.query_row(
-                        "SELECT count(*) FROM sessions WHERE length(auth_key)=256",
+                        "SELECT (SELECT version FROM version LIMIT 1) IN (7,8)
+                         AND (SELECT count(*) FROM pragma_table_info('sessions')
+                              WHERE name IN ('dc_id','server_address','port','auth_key','takeout_id'))=5
+                         AND (SELECT count(*) FROM sessions WHERE length(auth_key)=256)=1",
                         [],
-                        |r| r.get::<_, i64>(0),
+                        |r| r.get::<_, bool>(0),
                     )
                 })
                 .ok()
-                == Some(1)
+                == Some(true)
             {
                 "candidate"
             } else {

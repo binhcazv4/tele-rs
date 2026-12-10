@@ -120,6 +120,7 @@ pub enum Pick {
     Import,
     PresetImport,
     PresetExport,
+    HistoryExport,
     ReportDir,
     Backup,
 }
@@ -133,6 +134,7 @@ impl Pick {
             )),
             Self::Import => Some(("TXT, JSON, CSV", &["txt", "json", "csv"])),
             Self::PresetImport | Self::PresetExport => Some(("Preset BG_PR3A", &["json"])),
+            Self::HistoryExport => Some(("Lịch sử CSV", &["csv"])),
             Self::Evidence => Some(("Ảnh PNG", &["png"])),
             Self::Executable if cfg!(windows) => Some(("Ứng dụng Windows", &["exe"])),
             _ => None,
@@ -164,9 +166,13 @@ impl Pick {
                     if let Some((name, extensions)) = self.filters() {
                         dialog = dialog.add_filter(name, extensions);
                     }
-                    let handles = if matches!(self, Self::PresetExport) {
+                    let handles = if matches!(self, Self::PresetExport | Self::HistoryExport) {
                         dialog
-                            .set_file_name("preset.json")
+                            .set_file_name(if matches!(self, Self::HistoryExport) {
+                                "BG_PR3A-lich-su.csv"
+                            } else {
+                                "preset.json"
+                            })
                             .save_file()
                             .await
                             .into_iter()
@@ -198,9 +204,13 @@ impl Pick {
                 if let Some((name, extensions)) = self.filters() {
                     dialog = dialog.add_filter(name, extensions);
                 }
-                if matches!(self, Self::PresetExport) {
+                if matches!(self, Self::PresetExport | Self::HistoryExport) {
                     dialog
-                        .set_file_name("preset.json")
+                        .set_file_name(if matches!(self, Self::HistoryExport) {
+                            "BG_PR3A-lich-su.csv"
+                        } else {
+                            "preset.json"
+                        })
                         .save_file()
                         .into_iter()
                         .collect()

@@ -16,7 +16,7 @@ Dữ liệu mặc định nằm tại `%LOCALAPPDATA%\bg_pr3a` trên Windows và
 1. Thoát bản cũ và dừng daemon nếu đang chạy.
 2. Giải nén **BG_PR3A-linux-x64.tar.gz** hoặc **BG_PR3A-windows-x64.zip** sang thư mục mới rồi mở binary mới.
 3. Lần đầu dùng thư mục dữ liệu mặc định, BG_PR3A chuyển thư mục `telegram-rs` sang `bg_pr3a` và sửa đường dẫn nội bộ. Config, SQLite, bản thảo, lịch sử, ảnh, log và session được giữ. Nếu cả hai thư mục đã tồn tại, BG_PR3A dùng thư mục mới. Dùng `--data-dir` trỏ đến thư mục cũ để xem dữ liệu còn lại trước khi hợp nhất thủ công.
-4. Nếu dùng portable, mở với cùng `--data-dir` như trước. Đổi tên binary trong các shortcut hoặc script tự viết.
+4. Nếu dùng portable, mở với cùng `--data-dir` như trước. Trước khi nâng schema, ứng dụng giữ bản chụp SQLite `state-before-schema-4-vN.db` trong thư mục dữ liệu. Đổi tên binary trong các shortcut hoặc script tự viết.
 
 Linux có `bg_pr3a.desktop` và `bg_pr3a.svg` đi kèm. Đưa `bg_pr3a` vào PATH và cài desktop entry cùng icon theo cách của môi trường Desktop. Tùy chọn **Cấu hình → Bật biểu tượng khay** mặc định tắt. Trên Linux, khay cần Desktop hỗ trợ StatusNotifierItem; bộ chọn tệp cần XDG Desktop Portal với backend FileChooser. Có thể nhập đường dẫn ngay trên Inspector.
 
@@ -39,6 +39,8 @@ cargo build --release --locked
 
 Chỉ định executable của virtualenv qua `BG_PR3A_PYTHON` nếu chạy từ môi trường khác. CI dùng runner Windows x64 và Linux x64 native. Các job kiểm tra host triple, chạy fmt, Clippy, test, build, giải nén gói, gọi `doctor`, kiểm thử session giả schema 7/8 và mở GUI bằng binary đã đóng gói rồi tải gói cùng checksum. Xác minh trên Linux bằng `sha256sum -c SHA256SUMS` hoặc Windows bằng `Get-FileHash -Algorithm SHA256 .\BG_PR3A-windows-x64.zip`.
 
+Để phát hành một phiên bản, tạo tag trỏ đến đúng commit đã qua hai job native, rồi chạy workflow **BG_PR3A Publish verified build** với ID lượt build và tag. Workflow phát hành kiểm tra commit và checksum, sau đó dùng lại gói đã kiểm thử.
+
 ## Xuất bản
 
 1. Tại **Tài khoản**, nhập thư mục cha chứa mỗi profile trong một thư mục con riêng. Mỗi profile đăng bài cần một tệp Telethon `.session` đã xác thực. Chọn **Kiểm tra phiên** để xác nhận danh tính qua Telegram. Phiên gốc được đọc ở chế độ chỉ đọc khi tạo bản SQLite riêng cho worker. Tạo phiên Telethon thủ công bằng quy trình xác thực Telethon nếu profile chỉ có `tdata`. App không chuyển đổi `tdata` hay đọc `2FA.txt`.
@@ -54,7 +56,7 @@ Chỉ định executable của virtualenv qua `BG_PR3A_PYTHON` nếu chạy từ
 
    Biến tích hợp gồm `{{title}}` và `{{content}}`. Chọn media qua trình chọn tệp, kéo thả hoặc dán ảnh từ clipboard. App kiểm tra lại fingerprint của media trước khi gửi.
 4. Chọn preset, số nhóm tối đa và chế độ bài tại **Thiết lập lượt**. Bấm **Xem trước**, kiểm tra danh tính, đích, phạm vi, nội dung, URL và media, rồi bấm **Duyệt thiết lập**. Những ngày sau bấm **Bắt đầu**. Khi thêm quyền mới vào hàng đợi hoặc tăng giới hạn đã duyệt, xem trước và duyệt phạm vi mới. Có thể tạm dừng, tiếp tục hoặc dừng các tác vụ chưa gửi.
-5. Nếu Telegram báo FloodWait, công cụ ghi thời điểm hết hạn chờ và không đổi tài khoản. Trạng thái `uncertain` cho biết có thể Telegram đã nhận yêu cầu; công cụ giữ nguyên hàng đợi và không tự gửi lại. Đối chiếu với Telegram trước khi quyết định nghiệp vụ tiếp theo. Bài đã dùng hoặc đang giữ để đối soát không quay lại kho chưa dùng.
+5. Nếu Telegram báo FloodWait, công cụ ghi thời điểm hết hạn chờ và không đổi tài khoản. Trạng thái `uncertain` cho biết có thể Telegram đã nhận yêu cầu; công cụ giữ nguyên hàng đợi và không tự gửi lại. Với bài văn bản, mở **Lịch sử → Cần đối soát** và nhập ID của tin để kiểm tra tác giả, nội dung và thời điểm với Telegram. Bài có media vẫn giữ trạng thái cần đối soát. Bài đã dùng hoặc đang giữ để đối soát không quay lại kho chưa dùng.
 6. Mục **Lịch chạy** lưu lịch theo múi giờ IANA, một lần, hằng ngày hoặc theo thứ ISO, với nhiều khung giờ. Chọn **Lưu và duyệt lịch** để chốt nhóm có quyền, cấu hình phân bổ và nguyên tắc mở vòng mới. Khi bị thu hồi quyền, cấu hình khác phạm vi duyệt hoặc hết bài, lịch tạm dừng. GUI kiểm tra lịch khi mở. Bật `worker.background_enabled` và chạy `bg_pr3a daemon` nếu muốn chạy nền riêng. Tùy chọn **Chạy bù** chọn khung gần nhất.
 
 Dashboard có hai thẻ Tài khoản và Nhóm, ba thẻ Kho bài, Chụp ảnh và Báo cáo, thanh Lịch chạy và Command Center. Chọn thẻ để mở Inspector bên phải. Kéo mép trái của Inspector để thay đổi chiều rộng. Bộ lọc nhóm và mục Inspector cuối cùng được lưu.
@@ -83,7 +85,7 @@ Mục **Gửi báo cáo** mặc định tắt.
 
 ### Báo cáo từ bài đã đăng
 
-Mở **Lịch sử**, lọc hoặc tick từng bài Telegram đã xác nhận, rồi bấm **Xem trước báo cáo đã chọn**. Inspector hiện nhóm nhận và nội dung gồm tiêu đề, nhóm, thời điểm và liên kết nếu có. Bấm **Gửi báo cáo đã xem** để gửi bằng tài khoản báo cáo. Báo cáo lựa chọn là văn bản và có thể chia thành nhiều tin nhắn. Khi cùng lựa chọn đã gửi, thao tác lại không nhân đôi. Lỗi hoặc kết quả chưa xác định được xử lý tại **Gửi báo cáo**.
+Mở **Lịch sử**, lọc theo ngày, ID lượt hoặc từ khóa rồi chọn từng bài Telegram đã xác nhận, rồi bấm **Xem trước báo cáo đã chọn**. Inspector hiện nhóm nhận và nội dung gồm tiêu đề, nhóm, thời điểm và liên kết nếu có. Bấm **Gửi báo cáo đã xem** để gửi bằng tài khoản báo cáo. Báo cáo lựa chọn là văn bản và có thể chia thành nhiều tin nhắn. Khi cùng lựa chọn đã gửi, thao tác lại không nhân đôi. Lỗi hoặc kết quả chưa xác định được xử lý tại **Gửi báo cáo**.
 
 ## CLI
 
@@ -94,6 +96,7 @@ Mở **Lịch sử**, lọc hoặc tick từng bài Telegram đã xác nhận, r
 | `approve plan.json --confirm` | Duyệt kế hoạch sau khi đối chiếu lại với dữ liệu hiện tại |
 | `start` | Chuẩn bị và chạy theo phạm vi đã lưu khi duyệt trong GUI |
 | `start --approved-run 12` | Chạy đúng lượt đã duyệt |
+| `reconcile 1 123` | Đối soát bài văn bản intent 1 với tin Telegram 123 |
 | `pause`, `resume`, `stop` | Điều khiển lượt đang chạy |
 | `capture 1` | Tạo lại biên nhận cho intent 1 |
 | `capture 1 --attach anh.png --confirm` | Gắn PNG đã kiểm tra cho intent 1 |
@@ -109,5 +112,5 @@ Mở **Lịch sử**, lọc hoặc tick từng bài Telegram đã xác nhận, r
 
 - Test mặc định sử dụng SQLite tạm và mock Telegram. Chưa thử tài khoản Telegram thật, đăng nhập QR/2FA qua mạng, join nhóm, quyền Telegram ngoài thực tế, gửi media/album, URL bài riêng tư hay FloodWait thật.
 - Chưa có adapter tự định tuyến và xác minh profile Telegram Desktop hoặc tự chụp trên Win32, X11 và Wayland/Umbriel. Chế độ Desktop hiện dùng ảnh gắn thủ công và biên nhận có nhãn. Ảnh tổng hợp là montage từ ảnh đã lưu.
-- Hạn chế hiện tại gồm chưa có webhook, OS credential store, giới hạn nội dung tự động theo từng nhóm, và thao tác xác nhận kết quả đăng chưa xác định ngay trong GUI. Chính sách hạn mức, quyền, intent trước gửi và chống tự gửi lại đã có trong lõi.
+- Hạn chế hiện tại gồm chưa có webhook, OS credential store, giới hạn nội dung tự động theo từng nhóm, và đối soát bài đăng có media. Chính sách hạn mức, quyền, intent trước gửi và chống tự gửi lại đã có trong lõi.
 - Kiểm tra kết quả thực tế của từng target trong báo cáo bàn giao hoặc tab Actions. Gói Linux tạo trong Codex Cloud có thể yêu cầu glibc mới hơn gói từ runner Ubuntu 22.04.

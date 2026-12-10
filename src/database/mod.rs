@@ -12,6 +12,23 @@ pub fn connect(root: &Path) -> Result<Connection> {
     let mut db = Connection::open(root.join("state.db"))?;
     db.busy_timeout(Duration::from_secs(5))?;
     db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
+    let before = db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
+    if (1..4).contains(&before) {
+        // VACUUM copies committed database pages, including pages still in WAL.
+        let backup = root.join(format!("state-before-schema-4-v{before}.db"));
+        if !backup.exists() {
+            let file = tempfile::NamedTempFile::new_in(root)?;
+            db.execute(
+                "VACUUM main INTO ?1",
+                [file.path().to_string_lossy().as_ref()],
+            )?;
+            if let Err(error) = file.persist_noclobber(backup)
+                && error.error.kind() != std::io::ErrorKind::AlreadyExists
+            {
+                return Err(error.error.into());
+            }
+        }
+    }
     let tx = db.transaction_with_behavior(Immediate)?;
     let version = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
     match version {

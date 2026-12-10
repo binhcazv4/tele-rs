@@ -26,6 +26,8 @@ pub struct Approved {
     pub mode: core::Mode,
     pub approved: DateTime<Utc>,
     pub new_cycle: bool,
+    #[serde(default)]
+    pub preset: Option<String>,
 }
 impl Approved {
     pub fn due(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
@@ -83,6 +85,7 @@ pub fn approve(
         mode: config.campaign.mode,
         approved: Utc::now(),
         new_cycle,
+        preset: Some(config.posts.default_preset.clone()),
     };
     let tx = db.transaction()?;
     tx.execute("UPDATE schedules SET active=0 WHERE active=1", [])?;
@@ -97,6 +100,17 @@ pub fn approve(
     tx.commit()?;
     Ok(id)
 }
+pub fn active(db: &Connection) -> Result<Option<Approved>> {
+    let row: Option<String> = db
+        .query_row(
+            "SELECT spec FROM schedules WHERE active=1 ORDER BY id DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(row.map(|text| serde_json::from_str(&text)).transpose()?)
+}
+
 type Pending = (i64, Approved, String, DateTime<Utc>);
 
 fn pending(db: &Connection, config: &Config, now: DateTime<Utc>) -> Result<Option<Pending>> {
@@ -145,9 +159,14 @@ pub fn tick(
     };
     let scope = serde_json::to_string(&core::scope(db)?)?;
     let result = (|| -> Result<i64> {
+        core::daily::check(db, config)?;
         if scope != saved
             || config.campaign.groups_per_run != approved.limit
             || config.campaign.mode != approved.mode
+            || approved
+                .preset
+                .as_ref()
+                .is_some_and(|value| value != &config.posts.default_preset)
             || config.general.timezone != approved.timezone
             || config.schedule.times != approved.times
             || config.schedule.missed_run != approved.missed
@@ -158,7 +177,11 @@ pub fn tick(
         if approved.new_cycle {
             tx.execute("INSERT INTO cycles(created) VALUES (?)", [now.to_rfc3339()])?;
         }
-        let plan = core::preview(&tx, config, now)?;
+        let plan = if approved.preset.is_some() {
+            core::preview_daily(&tx, config, now)?
+        } else {
+            core::preview(&tx, config, now)?
+        };
         let run = database::save_plan(&tx, &plan)?;
         tx.execute(
             "UPDATE schedules SET last_slot=?,active=? WHERE id=?",

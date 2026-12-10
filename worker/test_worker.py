@@ -77,6 +77,24 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(client.send_file.call_args.kwargs["force_document"])
         self.assertEqual(client.send_file.call_args.kwargs["caption"], ["a", "b"])
 
+    async def test_publication_check_requires_matching_sender_and_text(self):
+        from telethon import types
+        chat = types.Chat(id=21, title="Nhóm", photo=types.ChatPhotoEmpty(),
+                          participants_count=2, date=datetime.now(timezone.utc), version=1)
+        message = Mock(id=42, out=True, sender_id=7, date=datetime.now(timezone.utc),
+                       raw_text="Xác nhận 🟢", entities=[])
+        client = Mock(get_me=AsyncMock(return_value=Mock(id=7)),
+                      get_entity=AsyncMock(return_value=chat),
+                      get_messages=AsyncMock(return_value=message))
+        request = {"op": "publication_check", "account": 7, "peer": -21, "message": 42,
+                   "html": "Xác nhận 🟢", "earliest": 0}
+        with patch.object(self.service, "client", AsyncMock(return_value=client)):
+            self.assertEqual((await self.service.dispatch(request))["message"], 42)
+            result = await self.service.dispatch({**request, "html": "Nội dung khác"})
+            self.assertEqual(result, {})
+            message.sender_id = 8
+            self.assertEqual(await self.service.dispatch(request), {})
+
     def test_sqlite_clone_does_not_modify_original(self):
         from telethon.sessions import SQLiteSession
         from contextlib import closing
