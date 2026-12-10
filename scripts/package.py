@@ -16,10 +16,6 @@ CPYTHON = {
         "x86_64-unknown-linux-gnu",
         "c74addcd1b033a6e4d60ead3ab47fcc995569027e01d3061c4a934f363c4a0cf",
     ),
-    "linux-arm64": (
-        "aarch64-unknown-linux-gnu",
-        "d2a6c0d4ceea088f635b309a59d5d700a256656423225f96ddfb71d532adb1aa",
-    ),
     "windows-x64": (
         "x86_64-pc-windows-msvc",
         "3c8b9b10a933909c98b9916297e2093b24a9c2abaa23df1c2622c2bfe052cb94",
@@ -86,14 +82,29 @@ def main():
         subprocess.run(command, check=True)
         check_env = {key: value for key, value in os.environ.items()
                      if key not in {"BG_PR3A_PYTHON", "BG_PR3A_WORKER", "TGMANAGER_PYTHON", "TGMANAGER_WORKER"}}
-        check = subprocess.run([str(bundle / exe), "--data-dir", str(work / "smoke-db"), "doctor"],
+        extension = "zip" if windows else "gztar"
+        output = Path(shutil.make_archive(str(args.output / name), extension, work, name))
+        extracted = work / "extracted"
+        if windows:
+            shutil.unpack_archive(output, extracted)
+        else:
+            shutil.unpack_archive(output, extracted, filter="data")
+        installed = extracted / name
+        check = subprocess.run([str(installed / exe), "--data-dir", str(work / "smoke-db"), "doctor"],
                                check=True, cwd=work, env=check_env, capture_output=True, text=True, encoding="utf-8")
         runtime = json.loads(check.stdout)["worker"]["Ok"]
         assert runtime["python"] == "3.12.12" and runtime["version"] == "1.45.0"
         assert runtime["vendor"] and runtime["session_schema"] == 8
         print(f"{name}: CPython {runtime['python']}, Telethon {runtime['version']}, schema {runtime['session_schema']}")
-        extension = "zip" if windows else "gztar"
-        output = Path(shutil.make_archive(str(args.output / name), extension, work, name))
+        python = installed / ("runtime/python.exe" if windows else "runtime/bin/python3")
+        fixture = installed / "worker/test_worker.py"
+        shutil.copy2(ROOT / "worker/test_worker.py", fixture)
+        subprocess.run([str(python), "-I", "-c",
+                        "import sys, unittest; sys.path.insert(0, sys.argv[1]); "
+                        "from test_worker import WorkerTests; "
+                        "suite = unittest.defaultTestLoader.loadTestsFromTestCase(WorkerTests); "
+                        "sys.exit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())",
+                        str(fixture.parent)], cwd=work, env=check_env, check=True)
         (args.output / f"{name}.sha256").write_text(f"{sha256(output)}  {output.name}\n", encoding="ascii", newline="\n")
 
 

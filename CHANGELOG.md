@@ -1,5 +1,13 @@
 # Nhật ký thay đổi BG_PR3A
 
+
+## 2.1.0
+
+- Dashboard Bento theo bố cục 2+3 thẻ, lịch ngang, điều khiển lượt bên trái và Inspector bên phải.
+- Duyệt phạm vi một lần, lưu thứ tự và trạng thái bật của tài khoản/nhóm; lượt đang chạy giữ kế hoạch đã lập.
+- Di chuyển cơ sở dữ liệu lên schema 4 trong giao dịch. Giữ dữ liệu, session và nhật ký từ bản trước.
+- Build và đóng gói Linux x64, Windows x64. CI kiểm tra gói đã giải nén bằng runtime kèm theo.
+
 ## 2.0.0
 
 - Đổi tên ứng dụng, cửa sổ, gói cài đặt và thư mục dữ liệu sang BG_PR3A.

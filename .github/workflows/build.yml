@@ -19,19 +19,11 @@ jobs:
             platform: windows-x64
             target: x86_64-pc-windows-msvc
             exe: bg_pr3a.exe
-            optional: false
           - runner: ubuntu-22.04
             platform: linux-x64
             target: x86_64-unknown-linux-gnu
             exe: bg_pr3a
-            optional: false
-          - runner: ubuntu-24.04-arm
-            platform: linux-arm64
-            target: aarch64-unknown-linux-gnu
-            exe: bg_pr3a
-            optional: true
     runs-on: ${{ matrix.runner }}
-    continue-on-error: ${{ matrix.optional }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -67,11 +59,20 @@ jobs:
         env:
           BG_PR3A_BUILD_COMMIT: ${{ github.sha }}
         run: cargo build --locked --release --target ${{ matrix.target }}
-      - name: Smoke test native Linux GUI
-        if: runner.os == 'Linux'
-        run: xvfb-run -a -s "-screen 0 1280x800x24" bash tests/gui-smoke.sh target/${{ matrix.target }}/release/${{ matrix.exe }}
-      - name: Package and verify bundled worker
+      - name: Package and verify extracted worker
         run: python scripts/package.py --platform ${{ matrix.platform }} --binary target/${{ matrix.target }}/release/${{ matrix.exe }} --output dist
+      - name: Smoke test extracted Linux GUI
+        if: runner.os == 'Linux'
+        run: |
+          mkdir extracted
+          tar -xzf dist/BG_PR3A-linux-x64.tar.gz -C extracted
+          xvfb-run -a -s "-screen 0 1280x800x24" bash tests/gui-smoke.sh extracted/BG_PR3A-linux-x64/bg_pr3a
+      - name: Smoke test extracted Windows GUI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Expand-Archive dist/BG_PR3A-windows-x64.zip -DestinationPath extracted
+          ./tests/gui-smoke.ps1 extracted/BG_PR3A-windows-x64/BG_PR3A.exe
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: BG_PR3A-${{ matrix.platform }}

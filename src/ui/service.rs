@@ -24,7 +24,11 @@ pub enum Task {
         account: Option<i64>,
         join: bool,
     },
-    Run(i64),
+    Start,
+    Preview,
+    Approve(core::daily::Review),
+    Scan(PathBuf),
+    ConfigChanged,
     Qr,
     Password(String),
     Logout,
@@ -37,6 +41,9 @@ pub enum Reply {
     Message(String),
     Qr(Value),
     Diagnostics(Value),
+    Preview(core::daily::Review),
+    Profiles(Vec<core::Profile>),
+    Started,
 }
 
 pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<Reply>) {
@@ -49,24 +56,30 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
         loop {
             let configuration = Config::load(&root);
             let interval = if qr_lock.is_some() {
-                Duration::from_millis(850)
+                Some(Duration::from_millis(850))
+            } else if configuration
+                .as_ref()
+                .is_ok_and(|c| c.schedule.enabled || c.report.enabled)
+            {
+                Some(Duration::from_secs(15))
             } else {
-                configuration
-                    .as_ref()
-                    .map(|c| {
-                        if c.schedule.enabled || c.report.enabled {
-                            Duration::from_secs(15)
-                        } else {
-                            Duration::from_secs(60)
-                        }
-                    })
-                    .unwrap_or(Duration::from_secs(15))
+                None
             };
-            let task = match recv.recv_timeout(interval) {
-                Ok(task) => Some(task),
-                Err(RecvTimeoutError::Disconnected) => break,
-                Err(RecvTimeoutError::Timeout) => None,
+            let task = if let Some(interval) = interval {
+                match recv.recv_timeout(interval) {
+                    Ok(task) => Some(task),
+                    Err(RecvTimeoutError::Disconnected) => break,
+                    Err(RecvTimeoutError::Timeout) => None,
+                }
+            } else {
+                match recv.recv() {
+                    Ok(task) => Some(task),
+                    Err(_) => break,
+                }
             };
+            if matches!(task, Some(Task::ConfigChanged)) {
+                continue;
+            }
             let result = (|| -> Result<Option<Reply>> {
                 if let Some(Task::Backup(folder)) = &task {
                     let path =
@@ -86,6 +99,20 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                     return Ok(None);
                 }
                 let mut db = database::connect(&root)?;
+                match &task {
+                    Some(Task::Preview) => {
+                        return Ok(Some(Reply::Preview(core::daily::review(&mut db, &config)?)));
+                    }
+                    Some(Task::Approve(review)) => {
+                        core::daily::approve(&mut db, &config, review)?;
+                        return Ok(Some(Reply::Message(
+                            "Đã duyệt phạm vi chạy hằng ngày".into(),
+                        )));
+                    }
+                    Some(Task::Scan(path)) => return Ok(Some(Reply::Profiles(core::scan(path)?))),
+                    _ => (),
+                }
+
                 let mut ordinary_lock = None;
                 if qr_lock.is_none() {
                     if task.is_none()
@@ -160,7 +187,10 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                         }
                         results.join("\n")
                     }
-                    Some(Task::Run(run)) => {
+                    Some(Task::Start) => {
+                        let run = core::daily::prepare(&mut db, &config)?;
+                        let _ = reply.send(Reply::Started);
+                        context.request_repaint();
                         core::run(&root, &mut db, &config, worker, run)?;
                         let (_, state) = database::plan(&db, run)?;
                         format!("Lượt {run} · {state}")
@@ -181,7 +211,15 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                         let count = report::send_selected(&root, &mut db, &config, worker, report)?;
                         format!("Đã xác nhận {count} tin báo cáo")
                     }
-                    Some(Task::Backup(_)) => unreachable!(),
+                    Some(
+                        Task::Backup(_)
+                        | Task::Scan(_)
+                        | Task::Preview
+                        | Task::Approve(..)
+                        | Task::ConfigChanged,
+                    ) => {
+                        unreachable!()
+                    }
                     Some(Task::Updates) => {
                         let current = env!("CARGO_PKG_VERSION");
                         let result = worker.call(json!({"op":"latest_release"}))?;

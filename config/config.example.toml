@@ -31,7 +31,7 @@ windows_per_batch = 5
 output_directory = "screenshots"
 
 [ui]
-inspector_width = 440
+inspector_width = 340
 tray_enabled = false
 
 [logging]

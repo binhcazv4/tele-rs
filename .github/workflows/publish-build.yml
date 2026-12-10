@@ -50,7 +50,6 @@ jobs:
           sed 's/\r$//' BG_PR3A-*.sha256 | sort -k2 > SHA256SUMS
           sha256sum -c SHA256SUMS
           archives=(BG_PR3A-linux-x64.tar.gz BG_PR3A-windows-x64.zip)
-          if test -f BG_PR3A-linux-arm64.tar.gz; then archives+=(BG_PR3A-linux-arm64.tar.gz); fi
           for archive in "${archives[@]}"; do
             grep -Fq "  $archive" SHA256SUMS
           done

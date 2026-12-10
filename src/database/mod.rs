@@ -20,13 +20,16 @@ pub fn connect(root: &Path) -> Result<Connection> {
             tx.execute_batch(include_str!("report.sql"))?;
         }
         1 => tx.execute_batch(include_str!("report.sql"))?,
-        2 | 3 => (),
+        2..=4 => (),
         _ => return Err("Phiên bản dữ liệu chưa được hỗ trợ".into()),
     }
     if version < 3 {
         tx.execute_batch(
             "ALTER TABLE groups ADD COLUMN notes TEXT NOT NULL DEFAULT ''; PRAGMA user_version=3;",
         )?;
+    }
+    if version < 4 {
+        tx.execute_batch(include_str!("v4.sql"))?;
     }
     tx.commit()?;
     Ok(db)
@@ -40,10 +43,11 @@ pub struct Account {
     pub username: String,
     pub avatar: String,
     pub ready: bool,
+    pub enabled: bool,
 }
 pub fn accounts(db: &Connection) -> Result<Vec<Account>> {
     let mut stmt =
-        db.prepare("SELECT id,source,title,username,avatar,ready FROM accounts ORDER BY title,id")?;
+        db.prepare("SELECT id,source,title,username,avatar,ready,enabled FROM accounts ORDER BY sort_order IS NULL,sort_order,title,id")?;
     Ok(stmt
         .query_map([], |r| {
             Ok(Account {
@@ -53,6 +57,7 @@ pub fn accounts(db: &Connection) -> Result<Vec<Account>> {
                 username: r.get(3)?,
                 avatar: r.get(4)?,
                 ready: r.get(5)?,
+                enabled: r.get(6)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?)
@@ -76,7 +81,7 @@ pub fn groups(db: &Connection) -> Result<Vec<Group>> {
     let mut stmt = db.prepare("SELECT g.id,g.input,g.peer,g.title,g.membership,g.enabled,p.account,p.scope,
        (SELECT MAX(r.sent) FROM publish_results r JOIN publish_intents i ON r.intent=i.id WHERE i.peer=g.peer),
        (SELECT i.state FROM publish_intents i WHERE i.peer=g.peer AND i.cycle=(SELECT MAX(id) FROM cycles)), g.avatar,g.notes
-       FROM groups g LEFT JOIN group_permissions p ON p.group_id=g.id AND p.active=1 ORDER BY g.title,g.id")?;
+       FROM groups g LEFT JOIN group_permissions p ON p.group_id=g.id AND p.active=1 ORDER BY g.sort_order IS NULL,g.sort_order,g.title,g.id")?;
     Ok(stmt
         .query_map([], |r| {
             Ok(Group {
@@ -104,13 +109,20 @@ pub fn authorize(db: &mut Connection, group: i64, account: i64, scope: &str) -> 
     if !tx.query_row("SELECT EXISTS(SELECT 1 FROM groups WHERE id=? AND peer IS NOT NULL AND membership='member') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND ready=1)", params![group,account], |r| r.get::<_,bool>(0))? {
         return Err("Cần nhóm đã tham gia và tài khoản đã xác thực".into());
     }
+    if tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM group_permissions WHERE group_id=? AND account=? AND scope=? AND active=1)",
+        params![group, account, scope.trim()],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Ok(());
+    }
     tx.execute(
         "UPDATE group_permissions SET active=0 WHERE group_id=?",
         [group],
     )?;
     tx.execute(
         "INSERT INTO group_permissions(group_id,account,scope,approved_at) VALUES (?,?,?,?)",
-        params![group, account, scope, Utc::now().to_rfc3339()],
+        params![group, account, scope.trim(), Utc::now().to_rfc3339()],
     )?;
     tx.commit()?;
     Ok(())
@@ -229,4 +241,63 @@ pub fn used_in_cycle(db: &Connection, cycle: i64, peer: i64) -> Result<bool> {
         )
         .optional()?
         .is_some())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum List {
+    Accounts,
+    Groups,
+}
+impl List {
+    fn table(self) -> &'static str {
+        match self {
+            Self::Accounts => "accounts",
+            Self::Groups => "groups",
+        }
+    }
+
+    pub fn order(self, db: &Connection) -> Result<Vec<i64>> {
+        let mut query = db.prepare(&format!(
+            "SELECT id FROM {} ORDER BY sort_order IS NULL,sort_order,title,id",
+            self.table()
+        ))?;
+        Ok(query
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn reorder(self, db: &mut Connection, ids: &[i64]) -> Result<()> {
+        let tx = db.transaction_with_behavior(Immediate)?;
+        let mut current = self.order(&tx)?;
+        let mut proposed = ids.to_vec();
+        current.sort_unstable();
+        proposed.sort_unstable();
+        if current != proposed {
+            return Err("Danh sách đã thay đổi. Thử sắp xếp lại.".into());
+        }
+        {
+            let mut update = tx.prepare(&format!(
+                "UPDATE {} SET sort_order=? WHERE id=?",
+                self.table()
+            ))?;
+            for (index, id) in ids.iter().enumerate() {
+                update.execute(params![index as i64, id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn enable(self, db: &mut Connection, ids: &[i64], enabled: bool) -> Result<()> {
+        let tx = db.transaction_with_behavior(Immediate)?;
+        {
+            let mut update =
+                tx.prepare(&format!("UPDATE {} SET enabled=? WHERE id=?", self.table()))?;
+            for id in ids {
+                update.execute(params![enabled, id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
 }

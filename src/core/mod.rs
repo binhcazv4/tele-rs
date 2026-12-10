@@ -2,6 +2,7 @@ pub mod backup;
 mod capture;
 mod config;
 mod content;
+pub mod daily;
 mod execution;
 mod logs;
 mod profiles;

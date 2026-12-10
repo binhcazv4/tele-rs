@@ -271,7 +271,7 @@ pub fn message(ui: &mut egui::Ui, mut markup: &str) {
                     egui::Stroke::NONE
                 },
                 color: if active == "a" {
-                    super::canvas::ACCENT
+                    super::bento::ACCENT
                 } else {
                     Color32::WHITE
                 },

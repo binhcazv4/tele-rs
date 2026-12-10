@@ -19,17 +19,20 @@ for _ in {1..50}; do
   sleep 0.2
 done
 if [[ -n "$window" && -f "$test_dir/data/state.db" ]]; then
-  # Clicking the empty canvas must leave the event loop able to handle F (fit all).
-  xdotool windowfocus "$window" mousemove --window "$window" 400 560 click 1 key f
+  # Switch from the default Groups Inspector to Accounts, even after resize.
+  xdotool windowfocus "$window" windowsize "$window" 1080 690
+  sleep 0.4
+  xdotool mousemove --window "$window" 100 160 click 1
+
   for _ in {1..30}; do
-    if [[ -s "$test_dir/data/layout.json" ]]; then
-      echo "BG_PR3A mapped and handled input after a canvas click"
+    if grep -q '"module":0,"inspector":true' "$test_dir/data/ui-state.json" 2>/dev/null; then
+      echo "BG_PR3A opened the Accounts Inspector from its Bento card"
       exit 0
     fi
     if ! kill -0 "$pid" 2>/dev/null; then break; fi
     sleep 0.1
   done
-  echo "The GUI did not save a fitted layout after clicking the canvas and pressing F" >&2
+  echo "The GUI did not persist the selected Bento module" >&2
 fi
 cat "$test_dir/app.log"
 exit 1

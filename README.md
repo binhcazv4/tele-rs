@@ -5,13 +5,13 @@
 ## Cài đặt
 
 1. Giải nén gói đúng hệ điều hành và giữ `bg_pr3a`, `worker/` và `runtime/` cạnh nhau. Gói có CPython 3.12.12 và các thư viện Python đã khóa phiên bản. Worker không cần kết nối PyPI khi chạy.
-2. Trên Windows, mở `BG_PR3A.exe`. Trên Linux, chạy `./bg_pr3a` trong phiên X11 hoặc Wayland có OpenGL hoặc EGL. Chương trình có thể cần thư viện Mesa, X11, Wayland và XKB của hệ thống. Chế độ X11 cần thêm `libxkbcommon-x11.so.0` (`libxkbcommon-x11-0` trên Ubuntu/Debian). Dùng `ldd ./bg_pr3a` và `./bg_pr3a doctor` để kiểm tra. Gói dựng trên Ubuntu 22.04, Ubuntu 24.04 và Debian 13 có yêu cầu glibc khác nhau.
+2. Trên Windows, mở `BG_PR3A.exe`. Trên Linux, chạy `./bg_pr3a` trong phiên X11 hoặc Wayland có OpenGL hoặc EGL. Chương trình có thể cần thư viện Mesa, X11, Wayland và XKB của hệ thống. Chế độ X11 cần thêm `libxkbcommon-x11.so.0` (`libxkbcommon-x11-0` trên Ubuntu/Debian). Dùng `ldd ./bg_pr3a` và `./bg_pr3a doctor` để kiểm tra. Gói Linux x64 được dựng trên Ubuntu 22.04.
 3. Tạo API ID và API hash tại `my.telegram.org`. Vào **Cấu hình → API Telegram** để nhập API ID và API hash, rồi bấm **Lưu cấu hình API**. Bạn cũng có thể đặt `api_id` và `api_hash` trong mục `[telegram]` của `config.toml`. `TG_API_ID` và `TG_API_HASH` ghi đè từng giá trị trong tệp nếu được đặt. Giữ riêng `config.toml` nếu lưu hash trong đó. Cấu hình mẫu không có khóa thật.
 4. Chạy `bg_pr3a doctor` để thử import Telethon, mở SQLite, xem hệ điều hành và executable Desktop được phát hiện. Lệnh này không gọi Telegram, không tham gia nhóm và không gửi tin.
 
 Dữ liệu mặc định nằm tại `%LOCALAPPDATA%\bg_pr3a` trên Windows và `${XDG_DATA_HOME:-$HOME/.local/share}/bg_pr3a` trên Linux. Dùng `--data-dir <đường-dẫn>` hoặc `BG_PR3A_DATA` cho bản portable. Khởi động đầu tiên sinh `config.toml`. Dùng **Mở config** và **Nạp config** để áp dụng một bản TOML hợp lệ. `config --defaults --confirm` khôi phục cấu hình mặc định.
 
-### Nâng cấp lên V2
+### Nâng cấp lên v2.1
 
 1. Thoát bản cũ và dừng daemon nếu đang chạy.
 2. Giải nén **BG_PR3A-linux-x64.tar.gz** hoặc **BG_PR3A-windows-x64.zip** sang thư mục mới rồi mở binary mới.
@@ -37,7 +37,7 @@ python -m unittest discover -s worker -p "test_*.py"
 cargo build --release --locked
 ```
 
-Chỉ định executable của virtualenv qua `BG_PR3A_PYTHON` nếu chạy từ môi trường khác. CI dùng runner Windows x64 và Linux x64 native. Linux ARM64 là job tùy chọn. Các job kiểm tra host triple, chạy fmt, Clippy, test, build, gọi `doctor` bằng runtime trong gói rồi tải gói cùng checksum. Xác minh trên Linux bằng `sha256sum -c SHA256SUMS` hoặc Windows bằng `Get-FileHash -Algorithm SHA256 .\bg_pr3a-windows-x64.zip`.
+Chỉ định executable của virtualenv qua `BG_PR3A_PYTHON` nếu chạy từ môi trường khác. CI dùng runner Windows x64 và Linux x64 native. Các job kiểm tra host triple, chạy fmt, Clippy, test, build, giải nén gói, gọi `doctor`, kiểm thử session giả schema 7/8 và mở GUI bằng binary đã đóng gói rồi tải gói cùng checksum. Xác minh trên Linux bằng `sha256sum -c SHA256SUMS` hoặc Windows bằng `Get-FileHash -Algorithm SHA256 .\BG_PR3A-windows-x64.zip`.
 
 ## Xuất bản
 
@@ -53,19 +53,27 @@ Chỉ định executable của virtualenv qua `BG_PR3A_PYTHON` nếu chạy từ
    ```
 
    Biến tích hợp gồm `{{title}}` và `{{content}}`. Chọn media qua trình chọn tệp, kéo thả hoặc dán ảnh từ clipboard. App kiểm tra lại fingerprint của media trước khi gửi.
-4. Chọn số đích và cách phân bổ. Bấm **Xem trước**, mở từng mục để xem danh tính, đích, preset, văn bản, URL và tệp media. Đánh dấu duyệt, bấm **Duyệt lượt**, rồi **Chạy**. Có thể tạm dừng, tiếp tục hoặc dừng các tác vụ chưa đến bước gửi.
+4. Chọn preset, số nhóm tối đa và chế độ bài tại **Thiết lập lượt**. Bấm **Xem trước**, kiểm tra danh tính, đích, phạm vi, nội dung, URL và media, rồi bấm **Duyệt thiết lập**. Những ngày sau bấm **Bắt đầu**. Khi thêm quyền mới vào hàng đợi hoặc tăng giới hạn đã duyệt, xem trước và duyệt phạm vi mới. Có thể tạm dừng, tiếp tục hoặc dừng các tác vụ chưa gửi.
 5. Nếu Telegram báo FloodWait, công cụ ghi thời điểm hết hạn chờ và không đổi tài khoản. Trạng thái `uncertain` cho biết có thể Telegram đã nhận yêu cầu; công cụ giữ nguyên hàng đợi và không tự gửi lại. Đối chiếu với Telegram trước khi quyết định nghiệp vụ tiếp theo. Bài đã dùng hoặc đang giữ để đối soát không quay lại kho chưa dùng.
-6. Node **Lịch chạy** lưu lịch theo múi giờ IANA, một lần, hằng ngày hoặc theo thứ ISO, với nhiều khung giờ. Chọn **Lưu và duyệt lịch** để chốt nhóm có quyền, cấu hình phân bổ và nguyên tắc mở vòng mới. Khi bị thu hồi quyền, cấu hình khác phạm vi duyệt hoặc hết bài, lịch tạm dừng. GUI kiểm tra lịch khi mở. Bật `worker.background_enabled` và chạy `bg_pr3a daemon` nếu muốn chạy nền riêng. Tùy chọn **Chạy bù** chọn khung gần nhất.
+6. Mục **Lịch chạy** lưu lịch theo múi giờ IANA, một lần, hằng ngày hoặc theo thứ ISO, với nhiều khung giờ. Chọn **Lưu và duyệt lịch** để chốt nhóm có quyền, cấu hình phân bổ và nguyên tắc mở vòng mới. Khi bị thu hồi quyền, cấu hình khác phạm vi duyệt hoặc hết bài, lịch tạm dừng. GUI kiểm tra lịch khi mở. Bật `worker.background_enabled` và chạy `bg_pr3a daemon` nếu muốn chạy nền riêng. Tùy chọn **Chạy bù** chọn khung gần nhất.
 
-Các node chính nằm trên hàng ngang Nhóm → Phân bổ → Đăng bài → Chụp ảnh → Gửi báo cáo. Tài khoản, Kho bài, Lịch chạy và Log nằm ở các nhánh. Bấm nút trên node để thao tác nhanh. Inspector bên phải mở rộng được bằng cách kéo mép trái. Bấm **Xếp lại** để về bố cục mặc định.
+Dashboard có hai thẻ Tài khoản và Nhóm, ba thẻ Kho bài, Chụp ảnh và Báo cáo, thanh Lịch chạy và Command Center. Chọn thẻ để mở Inspector bên phải. Kéo mép trái của Inspector để thay đổi chiều rộng. Bộ lọc nhóm và mục Inspector cuối cùng được lưu.
 
-Canvas hỗ trợ Space+kéo để pan, Ctrl+cuộn để zoom, kéo tiêu đề node, F để fit, Esc bỏ chọn, Ctrl+Z hoàn tác layout, Ctrl+P mở xem trước, Ctrl+L mở Lịch sử, Ctrl+K mở bảng lệnh và Ctrl+Y làm lại bố cục và Ctrl+, mở config.
+Danh sách nhóm mở ở bộ lọc **Tất cả** khi dùng lần đầu. Lượt đăng dùng thứ tự ưu tiên được lưu trong SQLite. Kéo tay nắm khi danh sách hiển thị theo thứ tự ưu tiên. Dùng Ctrl hoặc Shift để chọn nhiều dòng và đổi thứ tự hoặc bật/tắt hàng loạt trong menu danh sách. Việc tắt tài khoản giữ nguyên phiên và lịch sử.
+
+| Phím tắt | Thao tác |
+|---|---|
+| Ctrl+K | Bảng lệnh |
+| Ctrl+P | Xem trước lượt |
+| Ctrl+L | Nhật ký theo ngày |
+| Ctrl+, | Cài đặt API Telegram |
+| Ctrl+Z / Ctrl+Shift+Z | Hoàn tác / làm lại thứ tự danh sách |
 
 ## Bằng chứng và báo cáo
 
-Node **Chụp ảnh** tạo PNG có nhãn **BIÊN NHẬN DO APP TẠO** từ ID nhóm, tin nhắn và giờ Telegram xác nhận. Để lưu ảnh Telegram Desktop thật, tự mở đúng profile và đúng bài, chụp đúng vùng cần thiết rồi gắn PNG tại Inspector. Có thể mở ảnh đang lưu hoặc tạo lại biên nhận. Các thao tác này không gọi gửi bài.
+Mục **Chụp ảnh** tạo PNG có nhãn **BIÊN NHẬN DO APP TẠO** từ ID nhóm, tin nhắn và giờ Telegram xác nhận. Để lưu ảnh Telegram Desktop thật, tự mở đúng profile và đúng bài, chụp đúng vùng cần thiết rồi gắn PNG tại Inspector. Có thể mở ảnh đang lưu hoặc tạo lại biên nhận. Các thao tác này không gọi gửi bài.
 
-Node **Gửi báo cáo** mặc định tắt.
+Mục **Gửi báo cáo** mặc định tắt.
 
 1. Chọn **Đăng nhập bằng QR** và dùng Telegram trên thiết bị đang đăng nhập để quét mã từ mục Thiết bị. QR hết hạn sẽ đổi. Nhập 2FA ngay tại Inspector nếu được yêu cầu. Session báo cáo nằm riêng trong thư mục dữ liệu ứng dụng, không dùng `tdata` chính. User ID đã dùng để đăng bài không dùng được cho báo cáo và ngược lại.
 2. Tài khoản báo cáo cần tham gia sẵn nhóm nhận. Dán liên kết nhóm, xác nhận phạm vi báo cáo rồi bấm **Xác minh và lưu nhóm**. Worker kiểm tra danh tính, thành viên và quyền gửi media trên nhóm đó trước khi lưu. Công cụ không join nhóm báo cáo tự động.
@@ -75,7 +83,7 @@ Node **Gửi báo cáo** mặc định tắt.
 
 ### Báo cáo từ bài đã đăng
 
-Mở node **Lịch sử**, lọc hoặc tick từng bài Telegram đã xác nhận, rồi bấm **Xem trước báo cáo đã chọn**. Inspector hiện nhóm nhận và nội dung gồm tiêu đề, nhóm, thời điểm và liên kết nếu có. Bấm **Gửi báo cáo đã xem** để gửi bằng tài khoản báo cáo. Báo cáo lựa chọn là văn bản và có thể chia thành nhiều tin nhắn. Khi cùng lựa chọn đã gửi, thao tác lại không nhân đôi. Lỗi hoặc kết quả chưa xác định được xử lý tại **Gửi báo cáo**.
+Mở **Lịch sử**, lọc hoặc tick từng bài Telegram đã xác nhận, rồi bấm **Xem trước báo cáo đã chọn**. Inspector hiện nhóm nhận và nội dung gồm tiêu đề, nhóm, thời điểm và liên kết nếu có. Bấm **Gửi báo cáo đã xem** để gửi bằng tài khoản báo cáo. Báo cáo lựa chọn là văn bản và có thể chia thành nhiều tin nhắn. Khi cùng lựa chọn đã gửi, thao tác lại không nhân đôi. Lỗi hoặc kết quả chưa xác định được xử lý tại **Gửi báo cáo**.
 
 ## CLI
 
@@ -84,6 +92,7 @@ Mở node **Lịch sử**, lọc hoặc tick từng bài Telegram đã xác nh�
 | `status`, `doctor` | Trạng thái dữ liệu và chẩn đoán runtime |
 | `preview > plan.json` | Xuất bản xem trước JSON, không gọi Telegram |
 | `approve plan.json --confirm` | Duyệt kế hoạch sau khi đối chiếu lại với dữ liệu hiện tại |
+| `start` | Chuẩn bị và chạy theo phạm vi đã lưu khi duyệt trong GUI |
 | `start --approved-run 12` | Chạy đúng lượt đã duyệt |
 | `pause`, `resume`, `stop` | Điều khiển lượt đang chạy |
 | `capture 1` | Tạo lại biên nhận cho intent 1 |

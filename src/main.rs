@@ -28,7 +28,7 @@ enum Action {
     Preview,
     Start {
         #[arg(long)]
-        approved_run: i64,
+        approved_run: Option<i64>,
     },
     Approve {
         plan: PathBuf,
@@ -246,6 +246,10 @@ fn run_cli() -> Result<()> {
             let _guard = core::lock(&root)?;
             db::recover(&mut db)?;
             let mut worker = Worker::start(&root, &cfg)?;
+            let approved_run = match approved_run {
+                Some(id) => id,
+                None => core::daily::prepare(&mut db, &cfg)?,
+            };
             core::run(&root, &mut db, &cfg, &mut worker, approved_run)?;
             let (_, state) = db::plan(&db, approved_run)?;
             output(&json!({"run":approved_run,"state":state}))?;

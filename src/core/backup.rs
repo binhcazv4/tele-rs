@@ -27,8 +27,10 @@ pub fn backup(root: &Path, destination: &Path) -> Result<PathBuf> {
     let mut config = Config::load(root)?;
     config.telegram.api_hash.clear();
     config.save(temp.path())?;
-    if root.join("layout.json").is_file() {
-        fs::copy(root.join("layout.json"), temp.path().join("layout.json"))?;
+    for name in ["layout.json", "ui-state.json"] {
+        if root.join(name).is_file() {
+            fs::copy(root.join(name), temp.path().join(name))?;
+        }
     }
     let source = crate::database::connect(root)?;
     let database = temp.path().join("state.db");
@@ -62,8 +64,10 @@ pub fn restore(source: &Path, destination: &Path) -> Result<PathBuf> {
         "VACUUM main INTO ?1",
         [temp.path().join("state.db").to_string_lossy().as_ref()],
     )?;
-    if source.join("layout.json").is_file() {
-        fs::copy(source.join("layout.json"), temp.path().join("layout.json"))?;
+    for name in ["layout.json", "ui-state.json"] {
+        if source.join(name).is_file() {
+            fs::copy(source.join(name), temp.path().join(name))?;
+        }
     }
     drop(db);
     fs::rename(temp.path(), destination)?;

@@ -60,12 +60,25 @@ pub fn lock(root: &Path) -> Result<File> {
 }
 pub fn scope(db: &Connection) -> Result<Vec<i64>> {
     let mut stmt=db.prepare("SELECT p.id FROM group_permissions p JOIN groups g ON g.id=p.group_id JOIN accounts a ON a.id=p.account
-        WHERE p.active=1 AND g.enabled=1 AND g.membership='member' AND a.ready=1 ORDER BY p.id")?;
+        WHERE p.active=1 AND g.enabled=1 AND g.membership='member' AND a.ready=1 AND a.enabled=1 ORDER BY p.id")?;
     Ok(stmt
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?)
 }
 pub fn preview(db: &Connection, config: &Config, now: DateTime<Utc>) -> Result<Plan> {
+    preview_for(db, config, now, None)
+}
+
+pub fn preview_daily(db: &Connection, config: &Config, now: DateTime<Utc>) -> Result<Plan> {
+    preview_for(db, config, now, Some(&config.posts.default_preset))
+}
+
+fn preview_for(
+    db: &Connection,
+    config: &Config,
+    now: DateTime<Utc>,
+    preset: Option<&str>,
+) -> Result<Plan> {
     let cycle = db::current_cycle(db)?;
     let mut result = Plan {
         cycle,
@@ -75,8 +88,8 @@ pub fn preview(db: &Connection, config: &Config, now: DateTime<Utc>) -> Result<P
     };
     let mut stmt=db.prepare("SELECT v.id,v.data,presets.body FROM posts p
         JOIN post_versions v ON v.id=(SELECT MAX(id) FROM post_versions WHERE post=p.id)
-        JOIN presets ON presets.id=p.preset WHERE NOT EXISTS (SELECT 1 FROM publish_intents i JOIN post_versions used ON used.id=i.version WHERE used.post=p.id AND i.state!='cancelled') ORDER BY p.id")?;
-    let mut posts = stmt.query([])?;
+        JOIN presets ON presets.id=p.preset WHERE (?1 IS NULL OR p.preset=?1) AND NOT EXISTS (SELECT 1 FROM publish_intents i JOIN post_versions used ON used.id=i.version WHERE used.post=p.id AND i.state!='cancelled') ORDER BY p.id")?;
+    let mut posts = stmt.query([preset])?;
     let mut next = None;
     for group in db::groups(db)? {
         let excluded = if !group.enabled {
@@ -96,7 +109,7 @@ pub fn preview(db: &Connection, config: &Config, now: DateTime<Utc>) -> Result<P
             result.excluded.push((group.title, excluded.into()));
             continue;
         }
-        let permitted=db.query_row("SELECT a.id,a.title,p.id,p.scope FROM group_permissions p JOIN accounts a ON a.id=p.account WHERE p.group_id=? AND p.active=1 AND a.ready=1",
+        let permitted=db.query_row("SELECT a.id,a.title,p.id,p.scope FROM group_permissions p JOIN accounts a ON a.id=p.account WHERE p.group_id=? AND p.active=1 AND a.ready=1 AND a.enabled=1",
             [group.id],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?))).optional()?;
         let Some((account, account_title, permission, scope)) = permitted else {
             result
@@ -229,7 +242,7 @@ fn execute(
         }
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let source=tx.query_row("SELECT a.source FROM group_permissions p JOIN accounts a ON a.id=p.account JOIN groups g ON g.id=p.group_id
-            JOIN runs r ON r.id=? WHERE p.id=? AND p.active=1 AND a.id=? AND a.ready=1 AND g.enabled=1 AND g.peer=? AND g.membership='member'
+            JOIN runs r ON r.id=? WHERE p.id=? AND p.active=1 AND a.id=? AND a.ready=1 AND g.peer=? AND g.membership='member'
             AND r.control='go' AND NOT EXISTS(SELECT 1 FROM report_identity WHERE account=a.id)",
             params![run,entry.permission,entry.account,entry.peer],|r|r.get::<_,String>(0)).optional()?;
         let Some(source) = source else {

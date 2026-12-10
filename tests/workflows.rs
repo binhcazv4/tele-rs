@@ -469,3 +469,88 @@ fn backup_and_restore_exclude_credentials_and_preserve_posts() -> Result<()> {
     assert!(root.join("sessions/report.session").is_file());
     Ok(())
 }
+
+#[test]
+fn daily_approval_survives_restart_and_stops_scope_expansion() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut cfg = Config::load(root.path())?;
+    cfg.telegram.api_id = 123;
+    cfg.telegram.api_hash = "0123456789abcdef0123456789abcdef".into();
+    cfg.posts.default_preset = "plain".into();
+    cfg.capture.enabled = false;
+    cfg.campaign.groups_per_run = 1;
+    let mut db = fixture(root.path())?;
+    db.execute("INSERT INTO groups(id,input,peer,title,membership) VALUES (2,'https://t.me/teamtwo',-22,'Nhóm hai','member')", [])?;
+    db::authorize(&mut db, 2, 31, "Thông báo nội bộ")?;
+    db::List::Groups.reorder(&mut db, &[2, 1])?;
+    db::save_post(
+        &mut db,
+        None,
+        &PostData {
+            title: "Bài 2".into(),
+            content: "Nội dung 2".into(),
+            preset: "plain".into(),
+            ..Default::default()
+        },
+    )?;
+    let review = core::daily::review(&mut db, &cfg)?;
+    assert_eq!(review.plan.entries[0].peer, -22);
+    assert!(core::daily::prepare(&mut db, &cfg).is_err());
+    cfg.campaign.groups_per_run = 2;
+    assert!(core::daily::approve(&mut db, &cfg, &review).is_err());
+    cfg.campaign.groups_per_run = 1;
+    core::daily::approve(&mut db, &cfg, &review)?;
+    drop(db);
+    let mut db = db::connect(root.path())?;
+    db::List::Accounts.enable(&mut db, &[31], false)?;
+    let account = &db::accounts(&db)?[0];
+    assert!(account.ready && !account.enabled);
+    assert!(core::daily::prepare(&mut db, &cfg).is_err());
+    db::List::Accounts.enable(&mut db, &[31], true)?;
+    assert!(core::daily::scope_approved(&db, &cfg)?);
+    let _lock = core::lock(root.path())?;
+    let first = core::daily::prepare(&mut db, &cfg)?;
+    // A change to the list applies to a new plan. A permission revocation
+    // remains immediate and is tested separately.
+    db::List::Groups.enable(&mut db, &[2], false)?;
+    let mut telegram = Mock::default();
+    telegram
+        .replies
+        .push_back(Ok(json!({"message":123,"link":"https://t.me/teamtwo/123"})));
+    core::run(root.path(), &mut db, &cfg, &mut telegram, first)?;
+    assert_eq!(telegram.calls[0]["peer"], -22);
+    let second = core::daily::prepare(&mut db, &cfg)?;
+    assert_eq!(db::plan(&db, second)?.0.entries[0].peer, -21);
+    db::authorize(&mut db, 1, 31, "Thông báo nội bộ đã duyệt")?;
+    assert!(core::daily::scope_approved(&db, &cfg)?);
+    db::authorize(&mut db, 1, 31, "Phạm vi mới")?;
+    assert!(!core::daily::scope_approved(&db, &cfg)?);
+    assert!(core::daily::prepare(&mut db, &cfg).is_err());
+    Ok(())
+}
+
+#[test]
+fn migration_adds_order_and_preserves_existing_records() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let db = rusqlite::Connection::open(root.path().join("state.db"))?;
+    db.execute_batch(include_str!("../src/database/schema.sql"))?;
+    db.execute_batch(include_str!("../src/database/report.sql"))?;
+    db.execute_batch(
+        "ALTER TABLE groups ADD COLUMN notes TEXT NOT NULL DEFAULT ''; PRAGMA user_version=3;",
+    )?;
+    db.execute(
+        "INSERT INTO accounts(id,source,title,username,ready) VALUES (31,'old.session','Old','',0)",
+        [],
+    )?;
+    db.execute("INSERT INTO groups(id,input,title,membership,notes) VALUES (9,'https://t.me/test','Nhóm cũ','member','Ghi chú')", [])?;
+    drop(db);
+    let mut db = db::connect(root.path())?;
+    assert_eq!(db::accounts(&db)?[0].source, "old.session");
+    assert!(!db::accounts(&db)?[0].enabled);
+    assert_eq!(db::groups(&db)?[0].notes, "Ghi chú");
+    db::List::Groups.reorder(&mut db, &[9])?;
+    drop(db);
+    let db = db::connect(root.path())?;
+    assert_eq!(db::List::Groups.order(&db)?, vec![9]);
+    Ok(())
+}
