@@ -8,9 +8,23 @@ $profile = Join-Path $profiles 'recognized'
 $fixture = Join-Path $profile 'Telegram.exe'
 New-Item -ItemType Directory -Path (Join-Path $profile 'tdata') -Force | Out-Null
 function Invoke-App {
-    $json = & $bin --data-dir $data @args
-    if ($LASTEXITCODE -ne 0) { throw "BG_PR3A command failed: $args" }
-    ($json -join [Environment]::NewLine) | ConvertFrom-Json -NoEnumerate
+    $command = @args
+    Write-Host "Fixture command: $command"
+    $stdout = Join-Path $base 'cli.stdout'
+    $stderr = Join-Path $base 'cli.stderr'
+    $cliArgs = @('--data-dir', ('"{0}"' -f $data)) + $command
+    $process = Start-Process -FilePath $bin -ArgumentList $cliArgs -PassThru `
+        -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    if (!$process.WaitForExit(45000)) {
+        Stop-Process -Id $process.Id -Force
+        throw "Fixture CLI timed out: $command"
+    }
+    if ($process.ExitCode -ne 0) {
+        $detail = Get-Content -Raw $stderr
+        $result = Get-Content -Raw $stdout
+        throw "BG_PR3A command failed: $command. $detail $result"
+    }
+    Get-Content -Raw $stdout | ConvertFrom-Json -NoEnumerate
 }
 try {
     $source = Join-Path $base 'Fixture.cs'
@@ -30,9 +44,11 @@ public static class Fixture {
 }
 '@ | Set-Content $source
     $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    Write-Host "Compiling the WinForms fixture"
     & $csc /nologo /target:winexe "/out:$fixture" /r:System.Windows.Forms.dll /r:System.Drawing.dll $source
     if ($LASTEXITCODE -ne 0) { throw 'Could not build Win32 window fixture' }
     $null = Invoke-App status
+    Write-Host 'Creating the SQLite fixture'
     @'
 from pathlib import Path
 import json, sqlite3, sys
