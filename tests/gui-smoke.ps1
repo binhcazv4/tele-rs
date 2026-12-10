@@ -6,10 +6,17 @@ $process = $null
 try {
     $exe = (Resolve-Path $Binary).Path
     $data = Join-Path $folder 'data'
-    $process = Start-Process -FilePath $exe -ArgumentList @('--data-dir', ('"{0}"' -f $data)) -PassThru
+    $stderr = Join-Path $folder 'app.stderr.log'
+    $stdout = Join-Path $folder 'app.stdout.log'
+    $process = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) `
+        -ArgumentList @('--data-dir', ('"{0}"' -f $data)) -RedirectStandardError $stderr `
+        -RedirectStandardOutput $stdout -PassThru
     for ($attempt = 0; $attempt -lt 60; $attempt++) {
         $process.Refresh()
-        if ($process.HasExited) { throw "BG_PR3A exited during GUI startup ($($process.ExitCode))" }
+        if ($process.HasExited) {
+            $message = Get-Content -Raw $stderr
+            throw "BG_PR3A exited during GUI startup ($($process.ExitCode)). $message"
+        }
         if ($process.MainWindowTitle -eq 'BG_PR3A' -and (Test-Path (Join-Path $data 'state.db'))) {
             Write-Output 'BG_PR3A GUI window is open and initialized'
             return

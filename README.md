@@ -5,7 +5,7 @@
 ## Cài đặt
 
 1. Giải nén gói đúng hệ điều hành và giữ `bg_pr3a`, `worker/` và `runtime/` cạnh nhau. Gói có CPython 3.12.12 và các thư viện Python đã khóa phiên bản. Worker không cần kết nối PyPI khi chạy.
-2. Trên Windows, mở `BG_PR3A.exe`. Trên Linux, chạy `./bg_pr3a` trong phiên X11 hoặc Wayland có OpenGL hoặc EGL. Chương trình có thể cần thư viện Mesa, X11, Wayland và XKB của hệ thống. Chế độ X11 cần thêm `libxkbcommon-x11.so.0` (`libxkbcommon-x11-0` trên Ubuntu/Debian). Dùng `ldd ./bg_pr3a` và `./bg_pr3a doctor` để kiểm tra. Gói Linux x64 được dựng trên Ubuntu 22.04.
+2. Trên Windows, mở `BG_PR3A.exe` với trình điều khiển đồ họa hỗ trợ OpenGL. Trên Linux, chạy `./bg_pr3a` trong phiên X11 hoặc Wayland có OpenGL hoặc EGL. Chương trình có thể cần thư viện Mesa, X11, Wayland và XKB của hệ thống. Chế độ X11 cần thêm `libxkbcommon-x11.so.0` (`libxkbcommon-x11-0` trên Ubuntu/Debian). Dùng `ldd ./bg_pr3a` và `./bg_pr3a doctor` để kiểm tra. Gói Linux x64 được dựng trên Ubuntu 22.04.
 3. Tạo API ID và API hash tại `my.telegram.org`. Vào **Cấu hình → API Telegram** để nhập API ID và API hash, rồi bấm **Lưu cấu hình API**. Bạn cũng có thể đặt `api_id` và `api_hash` trong mục `[telegram]` của `config.toml`. `TG_API_ID` và `TG_API_HASH` ghi đè từng giá trị trong tệp nếu được đặt. Giữ riêng `config.toml` nếu lưu hash trong đó. Cấu hình mẫu không có khóa thật.
 4. Chạy `bg_pr3a doctor` để thử import Telethon, mở SQLite, xem hệ điều hành và executable Desktop được phát hiện. Lệnh này không gọi Telegram, không tham gia nhóm và không gửi tin.
 

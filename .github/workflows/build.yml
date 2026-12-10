@@ -71,7 +71,28 @@ jobs:
         shell: pwsh
         run: |
           Expand-Archive dist/BG_PR3A-windows-x64.zip -DestinationPath extracted
-          ./tests/gui-smoke.ps1 extracted/BG_PR3A-windows-x64/BG_PR3A.exe
+          $bundle = (Resolve-Path extracted/BG_PR3A-windows-x64).Path
+          $binary = Join-Path $bundle BG_PR3A.exe
+          try {
+            ./tests/gui-smoke.ps1 $binary
+          } catch {
+            Write-Warning "Default graphics on the Windows runner failed: $_"
+            # A hosted runner can expose only Microsoft's legacy OpenGL driver.
+            # Use pinned llvmpipe in the extracted test copy, outside the release archive.
+            $mesa = Join-Path $env:RUNNER_TEMP mesa-msvc.7z
+            $url = 'https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z'
+            Invoke-WebRequest -Uri $url -OutFile $mesa
+            $hash = (Get-FileHash -Algorithm SHA256 $mesa).Hash.ToLowerInvariant()
+            if ($hash -ne '64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1') {
+              throw 'Windows smoke Mesa checksum mismatch'
+            }
+            $driver = Join-Path $env:RUNNER_TEMP bg-pr3a-mesa
+            & "$env:ProgramFiles/7-Zip/7z.exe" x $mesa "-o$driver" -y 'x64/*.dll'
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot extract Windows smoke driver' }
+            Copy-Item (Join-Path $driver 'x64/*.dll') $bundle
+            $env:GALLIUM_DRIVER = 'llvmpipe'
+            ./tests/gui-smoke.ps1 $binary
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: BG_PR3A-${{ matrix.platform }}
