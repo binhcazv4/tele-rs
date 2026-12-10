@@ -106,13 +106,16 @@ fn matching(process: &Process, profile: &Profile) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn processes(_profile: &Profile) -> Result<Vec<Process>> {
+fn processes(profile: &Profile) -> Result<Vec<Process>> {
     use std::os::unix::ffi::OsStringExt;
     Ok(fs::read_dir("/proc")?
         .filter_map(|entry| {
             let entry = entry.ok()?;
             let pid = entry.file_name().to_str()?.parse().ok()?;
             let executable = fs::read_link(entry.path().join("exe")).ok()?;
+            if executable.canonicalize().ok().as_ref() != Some(&profile.executable) {
+                return None;
+            }
             let command = fs::read(entry.path().join("cmdline")).ok()?;
             let arguments = command
                 .split(|byte| *byte == 0)
@@ -142,7 +145,9 @@ fn processes(profile: &Profile) -> Result<Vec<Process>> {
         r#"
         $ErrorActionPreference='Stop'
         [Console]::OutputEncoding=[System.Text.Encoding]::UTF8
-        $items=@(Get-CimInstance Win32_Process | Where-Object {$_.Name -ieq $env:BG_PR3A_DESKTOP_NAME} |
+        $name = $env:BG_PR3A_DESKTOP_NAME
+        if ($name -notmatch '^[a-zA-Z0-9_. -]+$') { throw 'Unsupported executable name' }
+        $items=@(Get-CimInstance Win32_Process -Filter "Name='$name'" |
             Select-Object ProcessId,ExecutablePath,CommandLine)
         ConvertTo-Json -InputObject $items -Compress
     "#,
@@ -245,7 +250,7 @@ fn open(profile: &Profile, link: Option<&str>) -> Result<Child> {
             .to_str()
             .ok_or("Đường dẫn profile cần Unicode")?;
         let path = text.strip_prefix(r"\\?\").unwrap_or(text);
-        if !path.as_bytes().get(1..3).is_some_and(|part| part == b":\\")
+        if path.as_bytes().get(1..3).is_none_or(|part| part != b":\\")
             || path.encode_utf16().count() >= 260
         {
             return Err(

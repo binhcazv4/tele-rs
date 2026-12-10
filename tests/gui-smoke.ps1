@@ -17,6 +17,9 @@ try {
             $message = Get-Content -Raw $stderr
             throw "BG_PR3A exited during GUI startup ($($process.ExitCode)). $message"
         }
+        if ($process.MainWindowTitle -eq 'BG_PR3A · Lỗi') {
+            throw 'BG_PR3A opened its startup error dialog'
+        }
         if ($process.MainWindowTitle -eq 'BG_PR3A' -and (Test-Path (Join-Path $data 'state.db'))) {
             Write-Output 'BG_PR3A GUI window is open and initialized'
             return
