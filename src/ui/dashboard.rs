@@ -246,6 +246,20 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(14, 11)),
             )
             .show(ctx, |ui| {
+                let pinned = ui.available_height() < 405. || ui.available_width() < 460.;
+                if pinned {
+                    egui::TopBottomPanel::bottom("compact-run-actions").show_inside(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            self.run_actions(ui, 112.);
+                            if ui.button("Xem trước").clicked() {
+                                self.preview();
+                            }
+                            if ui.small_button("Lịch sử").clicked() {
+                                self.select(8);
+                            }
+                        });
+                    });
+                }
                 egui::ScrollArea::vertical()
                     .auto_shrink(false)
                     .show(ui, |ui| {
@@ -274,12 +288,47 @@ impl App {
                         ) {
                             self.select(4);
                         }
-                        self.command_center(ui);
+                        self.command_center(ui, pinned);
                     });
             });
     }
 
-    fn command_center(&mut self, ui: &mut egui::Ui) {
+    fn run_actions(&mut self, ui: &mut egui::Ui, width: f32) {
+        if self.metrics.running {
+            let (label, action) = if self.metrics.paused {
+                ("Tiếp tục", "go")
+            } else {
+                ("Tạm dừng", "pause")
+            };
+            if ui.button(label).clicked() {
+                self.outcome(db::control(&self.db, action), "Đã cập nhật lượt");
+                self.refreshed = None;
+            }
+            if ui.button("Dừng").clicked() {
+                self.outcome(db::control(&self.db, "stop"), "Đã yêu cầu dừng");
+            }
+        } else if ui
+            .add_enabled_ui(!self.starting && self.metrics.blocker.is_none(), |ui| {
+                ui.add_sized(
+                    [width, self.cfg.ui.start_button_height_logical_px as f32],
+                    button_primary("▶  Bắt đầu"),
+                )
+            })
+            .inner
+            .clicked()
+            && self.save_pending()
+        {
+            self.starting = self.tx.send(super::Task::Start).is_ok();
+            self.note = if self.starting {
+                "Đang kiểm tra trước khi chạy…"
+            } else {
+                "Worker điều khiển đã đóng"
+            }
+            .into();
+        }
+    }
+
+    fn command_center(&mut self, ui: &mut egui::Ui, pinned: bool) {
         let width = ui.available_width();
         bento::frame(false, bento::ACCENT).show(ui, |ui| {
             ui.set_min_width((width - 26.).max(0.));
@@ -325,52 +374,20 @@ impl App {
                 if *cap != old {
                     self.refreshed = None;
                 }
-                if ui
-                    .add_sized([slot, 26.], egui::Button::new("Lịch sử"))
-                    .clicked()
-                {
-                    self.select(8);
-                }
-                if ui
-                    .add_sized([slot, 26.], egui::Button::new("Xem trước"))
-                    .clicked()
-                {
-                    self.preview();
-                }
-                if self.metrics.running {
-                    let (label, action) = if self.metrics.paused {
-                        ("Tiếp tục", "go")
-                    } else {
-                        ("Tạm dừng", "pause")
-                    };
-                    if ui.button(label).clicked() {
-                        self.outcome(db::control(&self.db, action), "Đã cập nhật lượt");
-                        self.refreshed = None;
+                if !pinned {
+                    if ui
+                        .add_sized([slot, 26.], egui::Button::new("Lịch sử"))
+                        .clicked()
+                    {
+                        self.select(8);
                     }
-                    if ui.button("Dừng").clicked() {
-                        self.outcome(db::control(&self.db, "stop"), "Đã yêu cầu dừng");
+                    if ui
+                        .add_sized([slot, 26.], egui::Button::new("Xem trước"))
+                        .clicked()
+                    {
+                        self.preview();
                     }
-                } else if ui
-                    .add_enabled_ui(!self.starting && self.metrics.blocker.is_none(), |ui| {
-                        ui.add_sized(
-                            [
-                                slot.clamp(92., 176.),
-                                self.cfg.ui.start_button_height_logical_px as f32,
-                            ],
-                            button_primary("▶  Bắt đầu"),
-                        )
-                    })
-                    .inner
-                    .clicked()
-                    && self.save_pending()
-                {
-                    self.starting = self.tx.send(super::Task::Start).is_ok();
-                    self.note = if self.starting {
-                        "Đang kiểm tra trước khi chạy…"
-                    } else {
-                        "Worker điều khiển đã đóng"
-                    }
-                    .into();
+                    self.run_actions(ui, slot.clamp(92., 176.));
                 }
             });
             if let Some((module, message)) = self.metrics.blocker
