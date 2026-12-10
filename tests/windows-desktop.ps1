@@ -8,7 +8,7 @@ $profile = Join-Path $profiles 'recognized'
 $fixture = Join-Path $profile 'Telegram.exe'
 New-Item -ItemType Directory -Path (Join-Path $profile 'tdata') -Force | Out-Null
 function Invoke-App {
-    $command = @args
+    [string[]] $command = $args
     Write-Host "Fixture command: $command"
     $stdout = Join-Path $base 'cli.stdout'
     $stderr = Join-Path $base 'cli.stderr'

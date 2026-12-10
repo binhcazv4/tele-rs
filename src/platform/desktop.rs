@@ -97,6 +97,7 @@ struct Process {
     birth: String,
     executable: PathBuf,
     arguments: Vec<OsString>,
+    cwd: Option<PathBuf>,
 }
 
 #[derive(Clone, Serialize)]
@@ -107,19 +108,43 @@ pub struct Status {
     pub detail: String,
 }
 
-fn work_directory(process: &Process) -> Option<&Path> {
-    process
-        .arguments
-        .windows(2)
-        .find_map(|pair| (pair[0] == "-workdir").then(|| Path::new(&pair[1])))
+fn work_directory(process: &Process) -> Option<PathBuf> {
+    if let Some(index) = process.arguments.iter().position(|arg| arg == "-workdir") {
+        let path = process.arguments.get(index + 1).map(Path::new)?;
+        return if path.is_absolute() {
+            path.canonicalize().ok()
+        } else {
+            process.cwd.as_ref()?.join(path).canonicalize().ok()
+        };
+    }
+    let cwd = process.cwd.as_ref()?.canonicalize().ok()?;
+    fs::symlink_metadata(cwd.join("tdata"))
+        .ok()
+        .filter(|entry| entry.is_dir())
+        .map(|_| cwd)
 }
 
 fn matching(process: &Process, profile: &Profile) -> bool {
     process.executable.canonicalize().ok().as_ref() == Some(&profile.executable)
-        && work_directory(process)
-            .and_then(|path| path.canonicalize().ok())
-            .as_ref()
-            == Some(&profile.directory)
+        && work_directory(process).as_ref() == Some(&profile.directory)
+}
+
+fn verified_pids(processes: &[Process], profile: &Profile) -> Result<Vec<u32>> {
+    let mut pids = Vec::new();
+    for process in processes {
+        if process.executable.canonicalize().ok().as_ref() != Some(&profile.executable) {
+            continue;
+        }
+        let directory = work_directory(process)
+            .ok_or("Có tiến trình Telegram cùng executable nhưng chưa xác định được workdir")?;
+        if directory == profile.directory {
+            pids.push(process.pid);
+        }
+    }
+    if pids.len() > 1 {
+        return Err("Có nhiều instance Telegram khớp profile".into());
+    }
+    Ok(pids)
 }
 
 #[cfg(target_os = "linux")]
@@ -143,7 +168,7 @@ fn processes(profile: &Profile) -> Result<Vec<Process>> {
             if executable.canonicalize().ok().as_ref() != Some(&profile.executable) {
                 return None;
             }
-            let command = fs::read(entry.path().join("cmdline")).ok()?;
+            let command = fs::read(entry.path().join("cmdline")).unwrap_or_default();
             let arguments = command
                 .split(|byte| *byte == 0)
                 .filter(|a| !a.is_empty())
@@ -154,6 +179,7 @@ fn processes(profile: &Profile) -> Result<Vec<Process>> {
                 birth: linux_birth(pid)?,
                 executable,
                 arguments,
+                cwd: fs::read_link(entry.path().join("cwd")).ok(),
             })
         })
         .collect())
@@ -196,7 +222,12 @@ fn processes(profile: &Profile) -> Result<Vec<Process>> {
                 pid: item.process_id,
                 birth: item.birth?,
                 executable: item.executable_path?,
-                arguments: windows_arguments(&item.command_line?)?,
+                arguments: item
+                    .command_line
+                    .as_deref()
+                    .and_then(windows_arguments)
+                    .unwrap_or_default(),
+                cwd: None,
             })
         })
         .collect())
@@ -309,19 +340,12 @@ fn open(profile: &Profile, link: Option<&str>) -> Result<Child> {
 }
 
 fn running(profile: &Profile) -> Result<Vec<u32>> {
-    Ok(processes(profile)?
-        .iter()
-        .filter(|process| matching(process, profile))
-        .map(|process| process.pid)
-        .collect())
+    verified_pids(&processes(profile)?, profile)
 }
 
 fn launch(profile: &Profile, link: Option<&str>) -> Result<(&'static str, &'static str)> {
     ensure_supported()?;
     let pids = running(profile)?;
-    if pids.len() > 1 {
-        return Err("Có nhiều instance Telegram khớp profile".into());
-    }
     if !pids.is_empty() {
         if let Some(window) = control::checked(profile)? {
             control::restore_minimized(&window)?;
@@ -354,6 +378,7 @@ fn launch(profile: &Profile, link: Option<&str>) -> Result<(&'static str, &'stat
     }
 }
 
+#[cfg(target_os = "linux")]
 fn reap(mut child: Child) {
     std::thread::spawn(move || {
         let _ = child.wait();
@@ -368,6 +393,12 @@ fn lock(root: &Path) -> Result<std::fs::File> {
         .open(root.join("desktop-launch.lock"))?;
     fs2::FileExt::try_lock_exclusive(&file).map_err(|_| "Đang mở các cửa sổ Telegram")?;
     Ok(file)
+}
+
+#[cfg(windows)]
+fn reap(child: Child) {
+    // Windows reclaims process resources once the last handle is closed.
+    drop(child);
 }
 
 pub fn batch(
@@ -590,6 +621,36 @@ pub fn screenshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn existing_instance_requires_a_known_profile() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let directory = root.path().join("selected");
+        let another = root.path().join("other");
+        fs::create_dir_all(directory.join("tdata"))?;
+        fs::create_dir_all(another.join("tdata"))?;
+        let executable = root.path().join("Telegram");
+        fs::write(&executable, b"fixture")?;
+        let profile = Profile {
+            id: 1,
+            name: "fixture".into(),
+            directory: directory.canonicalize()?,
+            executable: executable.canonicalize()?,
+        };
+        let mut process = Process {
+            pid: 123,
+            birth: "now".into(),
+            executable,
+            arguments: Vec::new(),
+            cwd: None,
+        };
+        assert!(verified_pids(std::slice::from_ref(&process), &profile).is_err());
+        process.cwd = Some(another);
+        assert!(verified_pids(std::slice::from_ref(&process), &profile)?.is_empty());
+        process.cwd = Some(directory);
+        assert_eq!(verified_pids(&[process], &profile)?, [123]);
+        Ok(())
+    }
 
     #[test]
     fn batch_preserves_order_and_cancels_pending_entries() {
