@@ -103,7 +103,7 @@ Mở **Lịch sử**, lọc theo ngày, ID lượt hoặc từ khóa rồi chọ
 
 Mở hàng **Điều khiển từng bước** trong Command Center để chuẩn bị lượt, xem trạng thái và chạy phần còn lại. Nếu ảnh thiếu, mở đúng bài từ Inspector **Chụp ảnh**, đối chiếu rồi chụp hoặc gắn PNG. Các bước ảnh có thể chạy lại trên run ID cũ. Trạng thái giao tin chưa rõ phải qua đối soát. Ảnh ghép dùng pixel gốc, lưu phiên bản PNG/JPEG và JSON mô tả vị trí nguồn. Sau khi đã gửi báo cáo, ghép lại ảnh giữ nguyên lịch sử báo cáo đã xác nhận.
 
-Mục **Bố cục cửa sổ** trong Inspector tài khoản cho phép chọn preset, màn hình và khoảng cách. Bố cục tự chọn dùng kéo ô và góc resize. Windows dùng vùng làm việc của màn hình. Umbriel hiện cần cửa sổ floating trên màn hình đích. Lệnh đóng chuyển yêu cầu đóng bình thường đến các profile đã nhận diện trong registry của BG_PR3A. Telegram có thể thu xuống khay.
+Mục **Bố cục cửa sổ** trong Inspector tài khoản cho phép chọn preset, màn hình và khoảng cách. Bố cục tự chọn dùng kéo ô và góc resize. Windows dùng vùng làm việc của màn hình. Umbriel hiện cần cửa sổ floating vừa ô bố cục trên màn hình đích. Có thể chỉnh kích thước cửa sổ trước khi xếp. Lệnh đóng chuyển yêu cầu đóng bình thường đến các profile đã nhận diện trong registry của BG_PR3A. Telegram có thể thu xuống khay.
 
 ## CLI
 

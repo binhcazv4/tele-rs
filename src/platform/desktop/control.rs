@@ -303,35 +303,28 @@ fn action(window: &Window, mode: &str, area: Option<Area>) -> Result<()> {
                 .into_iter()
                 .find(|m| m.name == current.output)
                 .ok_or("Màn hình Umbriel không còn khả dụng")?;
-            request(json!({"cmd":"action","action":"window-focus","window":current.id}))?;
-            for (action, extent, max) in [
-                ("window-set-primary-extent", area.width, monitor.area.width),
-                (
-                    "window-set-secondary-extent",
-                    area.height,
-                    monitor.area.height,
-                ),
-            ] {
-                let focused = request(json!({"cmd":"focused-window"}))?;
-                if focused["id"] != current.id
-                    || focused["pid"].as_u64() != Some(u64::from(current.pid))
-                {
-                    return Err("Cửa sổ mất focus trong lúc đổi kích thước".into());
-                }
-                request(
-                    json!({"cmd":"action","action":action,"fraction":f64::from(extent)/f64::from(max)}),
-                )?;
+            if current.area.width > area.width || current.area.height > area.height {
+                return Err(
+                    "Ô Umbriel nhỏ hơn cửa sổ hiện tại. Hãy giảm kích thước hoặc số cửa sổ.".into(),
+                );
             }
+            let target = Area {
+                x: area.x + (area.width - current.area.width) / 2,
+                y: area.y + (area.height - current.area.height) / 2,
+                width: current.area.width,
+                height: current.area.height,
+            };
             request(
-                json!({"cmd":"action","action":"window-move-to","anchor":"top_left","x":area.x-monitor.area.x,"y":area.y-monitor.area.y,"window":current.id}),
+                json!({"cmd":"action","action":"window-move-to","anchor":"top_left",
+                "x":target.x-monitor.area.x,"y":target.y-monitor.area.y,"window":current.id}),
             )?;
             for _ in 0..8 {
                 if platform_windows(window.pid)?.iter().any(|w| {
                     same_identity(w, window)
-                        && (w.area.width - area.width).abs() <= 3
-                        && (w.area.height - area.height).abs() <= 3
-                        && (w.area.x - area.x).abs() <= 3
-                        && (w.area.y - area.y).abs() <= 3
+                        && (w.area.width - target.width).abs() <= 3
+                        && (w.area.height - target.height).abs() <= 3
+                        && (w.area.x - target.x).abs() <= 3
+                        && (w.area.y - target.y).abs() <= 3
                 }) {
                     return Ok(());
                 }

@@ -120,11 +120,17 @@ pub fn check(db: &Connection, config: &Config) -> Result<()> {
 // Caller holds the same execution lock used by the scheduler and by explicit runs.
 pub fn prepare(db: &mut Connection, config: &Config) -> Result<i64> {
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    check(&tx, config)?;
-    if !scope_approved(&tx, config)? {
+    let run = prepare_in(&tx, config)?;
+    tx.commit()?;
+    Ok(run)
+}
+
+pub(super) fn prepare_in(db: &Connection, config: &Config) -> Result<i64> {
+    check(db, config)?;
+    if !scope_approved(db, config)? {
         return Err("Cần xem trước và duyệt phạm vi lần đầu hoặc sau khi mở rộng".into());
     }
-    let plan = core::preview_daily(&tx, config, Utc::now())?;
+    let plan = core::preview_daily(db, config, Utc::now())?;
     if plan.entries.is_empty() {
         return Err(plan
             .excluded
@@ -134,7 +140,5 @@ pub fn prepare(db: &mut Connection, config: &Config) -> Result<i64> {
             .to_owned()
             .into());
     }
-    let run = database::save_plan(&tx, &plan)?;
-    tx.commit()?;
-    Ok(run)
+    database::save_plan(db, &plan)
 }

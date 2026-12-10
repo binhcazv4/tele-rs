@@ -86,15 +86,17 @@ fn snapshot(db: &Connection, config: &Config, run: i64) -> Result<Config> {
 }
 
 pub fn prepare(db: &mut Connection, config: &Config) -> Result<i64> {
-    let run = core::daily::prepare(db, config)?;
-    snapshot(db, config, run)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let run = core::daily::prepare_in(&tx, config)?;
+    snapshot(&tx, config, run)?;
     record(
-        db,
+        &tx,
         run,
         Step::Prepare,
         "complete",
         "Đã chốt hàng đợi và cấu hình lượt",
     )?;
+    tx.commit()?;
     Ok(run)
 }
 
@@ -362,11 +364,6 @@ fn perform(
             };
             for id in pending {
                 report::retry(root, db, config, worker, id)?;
-            }
-            if config.report.timing == ReportTiming::AfterCapture {
-                for (index, (intent, _, _)) in intents(db, run)?.into_iter().enumerate() {
-                    report::after_capture(root, db, config, worker, run, intent, index)?;
-                }
             }
             report::after_run(root, db, config, worker, run)?;
             done("Đã xử lý báo cáo theo nhóm nhận đã duyệt")

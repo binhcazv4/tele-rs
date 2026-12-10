@@ -443,12 +443,22 @@ pub fn flush(
     config: &Config,
     worker: &mut dyn Telegram,
 ) -> Result<()> {
+    flush_job_queue(root, db, config, worker, None)
+}
+
+fn flush_job_queue(
+    root: &Path,
+    db: &Connection,
+    config: &Config,
+    worker: &mut dyn Telegram,
+    run: Option<i64>,
+) -> Result<()> {
     if !config.report.enabled {
         return Ok(());
     }
-    let mut stmt = db.prepare("SELECT r.id FROM reports r JOIN report_target t ON r.account=t.account AND r.peer=t.peer WHERE r.status='queued' ORDER BY r.id")?;
+    let mut stmt = db.prepare("SELECT r.id FROM reports r JOIN report_target t ON r.account=t.account AND r.peer=t.peer WHERE r.status='queued' AND (?1 IS NULL OR r.run=?1) ORDER BY r.id")?;
     let ids = stmt
-        .query_map([], |r| r.get(0))?
+        .query_map([run], |r| r.get(0))?
         .collect::<rusqlite::Result<Vec<i64>>>()?;
     for id in ids {
         dispatch(root, db, config, worker, id, false)?;
@@ -744,7 +754,7 @@ fn prepare(root: &Path, db: &mut Connection, config: &Config, batch: Batch<'_>) 
             };
             let prepared = batch
                 .run
-                .filter(|_| config.capture.save_combined)
+                .filter(|_| config.capture.save_combined && batch.key.starts_with("run:"))
                 .and_then(|run| super::workflow::composite_path(&tx, run, i).ok().flatten());
             let path = prepared.unwrap_or_else(|| {
                 root.join(&config.report.output_directory).join(format!(
@@ -821,7 +831,7 @@ pub fn after_run(
     worker: &mut dyn Telegram,
     run: i64,
 ) -> Result<()> {
-    let images = if config.report.timing == ReportTiming::AfterRun {
+    let images = if config.report.timing != ReportTiming::Daily {
         selected(db, Some(run), None, config)?
     } else {
         vec![]
@@ -838,7 +848,7 @@ pub fn after_run(
             date: None,
         },
     )?;
-    flush(root, db, config, worker)
+    flush_job_queue(root, db, config, worker, Some(run))
 }
 pub fn due(db: &Connection, config: &Config, now: DateTime<Utc>) -> Result<bool> {
     if !config.report.enabled || recipients(db).is_err() || core::blocked(db)? {

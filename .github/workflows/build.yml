@@ -93,6 +93,10 @@ jobs:
             $env:GALLIUM_DRIVER = 'llvmpipe'
             ./tests/gui-smoke.ps1 $binary
           }
+      - name: Verify native Windows profile operations with a test window
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tests/windows-desktop.ps1 extracted/BG_PR3A-windows-x64/BG_PR3A-cli.exe
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: BG_PR3A-${{ matrix.platform }}
