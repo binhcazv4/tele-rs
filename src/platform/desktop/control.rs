@@ -77,7 +77,16 @@ impl WindowSnapshot {
     pub(super) fn fetch() -> Result<Self> {
         Ok(Self {
             #[cfg(target_os = "linux")]
-            rows: request(serde_json::json!({"cmd":"windows"}))?,
+            rows: {
+                let rows = request_with_timeout(
+                    serde_json::json!({"cmd":"windows"}),
+                    std::time::Duration::from_millis(180),
+                )?;
+                if !rows.is_array() {
+                    return Err("IPC chưa trả danh sách cửa sổ".into());
+                }
+                rows
+            },
         })
     }
 
@@ -114,7 +123,7 @@ pub fn batch(
             }),
         }
     }
-    statuses.extend(apply(windows, config, operation)?);
+    statuses.extend(apply(windows, config, operation, false)?);
     Ok(statuses)
 }
 
@@ -122,6 +131,7 @@ pub(super) fn apply(
     windows: Vec<(Window, Profile)>,
     config: &Config,
     operation: Operation,
+    _retry_transport: bool,
 ) -> Result<Vec<super::Status>> {
     let mut statuses = Vec::new();
     if windows.is_empty() {
@@ -148,6 +158,9 @@ pub(super) fn apply(
             let result = super::scrolling::arrange(&targets, &monitor, wm);
             let (state, detail) = match result {
                 Ok(detail) => ("complete", detail),
+                Err(err) if _retry_transport && super::retryable_ipc(err.as_ref()) => {
+                    return Err(err);
+                }
                 Err(err) => ("failed", err.to_string()),
             };
             statuses.extend(windows.into_iter().map(|(_, profile)| super::Status {
@@ -247,11 +260,19 @@ pub fn umbriel_socket() -> Option<std::path::PathBuf> {
 
 #[cfg(target_os = "linux")]
 pub(super) fn request(payload: serde_json::Value) -> Result<serde_json::Value> {
+    request_with_timeout(payload, std::time::Duration::from_secs(3))
+}
+
+#[cfg(target_os = "linux")]
+fn request_with_timeout(
+    payload: serde_json::Value,
+    timeout: std::time::Duration,
+) -> Result<serde_json::Value> {
     use std::io::{BufRead, BufReader, Read, Write};
     let mut stream = std::os::unix::net::UnixStream::connect(
         umbriel_socket().ok_or("Không có IPC Umbriel khả dụng")?,
     )?;
-    let timeout = Some(std::time::Duration::from_secs(3));
+    let timeout = Some(timeout);
     stream.set_read_timeout(timeout)?;
     stream.set_write_timeout(timeout)?;
     serde_json::to_writer(&mut stream, &payload)?;
@@ -280,11 +301,34 @@ fn parse_windows(rows: &serde_json::Value, pid: u32, unique_id: bool) -> Result<
     let rows = rows
         .as_array()
         .ok_or("Phản hồi danh sách cửa sổ Umbriel không hợp lệ")?;
-    let birth =
-        super::linux_birth(pid).ok_or("Không xác nhận được thời điểm bắt đầu tiến trình")?;
-    rows.iter()
+    let Some(birth) = super::linux_birth(pid) else {
+        if unique_id {
+            return Ok(Vec::new());
+        }
+        return Err("Không xác nhận được thời điểm bắt đầu tiến trình".into());
+    };
+    let candidates: Vec<_> = rows
+        .iter()
         .filter(|row| {
             row["pid"].as_u64() == Some(u64::from(pid)) && row["parent"].as_str() == Some("")
+        })
+        .collect();
+    if unique_id && candidates.len() > 1 {
+        return Err("Nhiều toplevel trùng một profile".into());
+    }
+    candidates
+        .into_iter()
+        .filter(|row| {
+            !unique_id
+                || (row["id"].as_str().is_some_and(|id| !id.is_empty())
+                    && ["x", "y", "w", "h"].iter().all(|key| {
+                        row[*key]
+                            .as_i64()
+                            .and_then(|n| i32::try_from(n).ok())
+                            .is_some()
+                    })
+                    && row["w"].as_i64().is_some_and(|n| n > 0)
+                    && row["h"].as_i64().is_some_and(|n| n > 0))
         })
         .map(|row| {
             let number = |key: &str| {

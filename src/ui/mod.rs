@@ -95,8 +95,11 @@ struct App {
     note: String,
     input: String,
     clipboard: Option<arboard::Clipboard>,
-    join: bool,
-    join_ok: bool,
+    membership_running: bool,
+    membership_error: Option<String>,
+    group_import_summary: Option<String>,
+    membership_review: Option<core::membership::Scope>,
+    membership_filter: usize,
     account: Option<i64>,
     profiles: Vec<core::Profile>,
     profiles_dir: String,
@@ -290,7 +293,11 @@ impl App {
             level_filter: 0,
             saved: toml::to_string(&cfg).unwrap_or_default(),
             profiles_dir: cfg.telegram.profiles_directory.clone(),
-            join: cfg.groups.auto_join_after_authorized_import,
+            membership_running: false,
+            membership_error: None,
+            group_import_summary: None,
+            membership_review: None,
+            membership_filter: 0,
             schedule_times: cfg.schedule.times.clone(),
             root,
             db,
@@ -302,7 +309,6 @@ impl App {
             note: String::new(),
             input: String::new(),
             clipboard: arboard::Clipboard::new().ok(),
-            join_ok: false,
             account: None,
             profiles: vec![],
             query: saved_ui.group_query.clone(),
@@ -1046,7 +1052,136 @@ impl App {
             });
     }
 
+    fn sync_membership(&mut self) {
+        if !self.membership_running && self.save_pending() && self.tx.send(Task::SyncGroups).is_ok()
+        {
+            self.membership_running = true;
+            self.membership_error = None;
+        }
+    }
+
+    fn membership_controls(&mut self, ui: &mut egui::Ui) -> usize {
+        let scope = core::membership::scope(&self.db).unwrap_or_default();
+        let count = scope.accounts.len();
+        ui.label(format!(
+            "{count} tài khoản · {} nhóm đang bật · tối đa {} cặp",
+            scope.inputs.len(),
+            count.saturating_mul(scope.inputs.len())
+        ));
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Dán danh sách").clicked()
+                && let Some(text) = self.paste()
+            {
+                self.task(Task::ImportGroups(text));
+            }
+            if ui.button("Nhập TXT").clicked() {
+                self.pick(Pick::GroupImport, ui.ctx());
+            }
+            if ui
+                .add_enabled(
+                    !self.membership_running && count > 0 && !scope.inputs.is_empty(),
+                    button_primary("Đồng bộ nhóm"),
+                )
+                .clicked()
+            {
+                self.sync_membership();
+            }
+        });
+        if let Some(summary) = &self.group_import_summary {
+            ui.label(summary);
+        }
+        if scope.missing > 0 {
+            ui.collapsing(format!("{} cặp chưa có quyền tham gia",scope.missing), |ui| {
+                if ui.button("Xem phạm vi để duyệt").clicked() {
+                    self.membership_review = core::membership::scope(&self.db).ok();
+                }
+                if let Some(review) = &self.membership_review {
+                    ui.label(format!("Cho phép các tài khoản đang bật trong phạm vi đã chụp tham gia {} nhóm đang bật do bạn nhập. Quyền đăng bài được duyệt riêng.", review.inputs.len()));
+                    ui.collapsing("Tài khoản và nhóm trong phạm vi", |ui| {
+                        let names = db::accounts(&self.db).unwrap_or_default();
+                        let groups = db::groups(&self.db).unwrap_or_default();
+                        egui::ScrollArea::vertical().id_salt("group-membership-review").max_height(145.).show(ui, |ui| {
+                            for account in names.iter().filter(|a| review.accounts.contains(&a.id)) {
+                                ui.label(&account.title);
+                            }
+                            for group in groups.iter().filter(|g| review.inputs.contains(&g.input)) {
+                                ui.label(if group.title.is_empty() { &group.input } else { &group.title });
+                            }
+                        });
+                    });
+                    if ui.button("Xác nhận quyền tham gia cho phạm vi này").clicked()
+                        && let Some(review) = self.membership_review.take() {
+                        let result = core::membership::approve(&mut self.db,&review);
+                        self.outcome(result,"Đã lưu quyền tham gia");
+                    }
+                }
+            });
+        }
+        if let Ok(Some(job)) = core::membership::latest(&self.db) {
+            let phase = match job.state.as_str() {
+                "running" if self.membership_running => "Đang đồng bộ",
+                "running" => "Lượt chưa hoàn tất",
+                "paused" => "Đã dừng tạm",
+                "cancelled" => "Đã dừng",
+                "rate_limited" => "Đang chờ Telegram",
+                _ => "Hoàn tất",
+            };
+            ui.label(format!(
+                "{phase} · {}/{} cặp · {} đã tham gia · {} chờ · {} bỏ qua · {} cần kiểm tra",
+                job.done, job.total, job.joined, job.pending, job.skipped, job.errors
+            ));
+            if job.limited_until > chrono::Utc::now().timestamp()
+                && let Some(until) = chrono::DateTime::from_timestamp(job.limited_until, 0)
+            {
+                ui.label(format!(
+                    "Có thể tiếp tục sau {}",
+                    self.cfg.local(until).format("%d/%m %H:%M:%S")
+                ));
+            }
+            if matches!(job.state.as_str(), "running" | "paused" | "rate_limited") {
+                ui.horizontal_wrapped(|ui| {
+                    if self.membership_running
+                        && job.state == "running"
+                        && ui.small_button("Tạm dừng").clicked()
+                    {
+                        self.outcome(
+                            core::membership::control(&self.db, job.id, "paused"),
+                            "Đã yêu cầu tạm dừng",
+                        );
+                    }
+                    if !self.membership_running && ui.small_button("Tiếp tục").clicked() {
+                        self.sync_membership();
+                    }
+                    if ui.small_button("Dừng").clicked() {
+                        self.outcome(
+                            core::membership::control(&self.db, job.id, "cancelled"),
+                            "Đã yêu cầu dừng",
+                        );
+                    }
+                });
+            }
+        }
+        if let Some(error) = &self.membership_error {
+            components::error(ui, error);
+        }
+        count
+    }
+
     fn groups(&mut self, ui: &mut egui::Ui) {
+        let account_count = self.membership_controls(ui);
+        let membership = core::membership::counts(&self.db).unwrap_or_default();
+        components::segmented(
+            ui,
+            &mut self.membership_filter,
+            &[
+                (0, "Tất cả thành viên"),
+                (1, "Chưa đủ"),
+                (2, "Đã đủ"),
+                (3, "Chờ duyệt"),
+                (4, "Lỗi"),
+                (5, "Đã tắt"),
+            ],
+        );
         ui.add(
             egui::TextEdit::singleline(&mut self.query)
                 .desired_width(f32::INFINITY)
@@ -1090,14 +1225,27 @@ impl App {
             self.list_actions(
                 ui,
                 db::List::Groups,
-                self.query.is_empty() && self.filter == 0 && !self.reverse,
+                self.query.is_empty()
+                    && self.filter == 0
+                    && self.membership_filter == 0
+                    && !self.reverse,
             );
             ui.checkbox(&mut self.reverse, "Tên A–Z");
         });
         components::heading(ui, "Thứ tự ưu tiên");
         let q = self.query.to_lowercase();
         rows.retain(|g| {
-            (g.title.to_lowercase().contains(&q) || g.input.to_lowercase().contains(&q))
+            let (joined, pending, errors) = membership.get(&g.id).copied().unwrap_or_default();
+            let shown = match self.membership_filter {
+                1 => g.enabled && joined < account_count,
+                2 => g.enabled && account_count > 0 && joined == account_count,
+                3 => pending > 0,
+                4 => errors > 0,
+                5 => !g.enabled,
+                _ => true,
+            };
+            shown
+                && (g.title.to_lowercase().contains(&q) || g.input.to_lowercase().contains(&q))
                 && match self.filter {
                     1 => next.contains(&g.id),
                     2 => g.state.as_deref() != Some("confirmed"),
@@ -1110,7 +1258,10 @@ impl App {
         if self.reverse {
             rows.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
         }
-        let reorder = self.query.is_empty() && self.filter == 0 && !self.reverse;
+        let reorder = self.query.is_empty()
+            && self.filter == 0
+            && self.membership_filter == 0
+            && !self.reverse;
         let positions: std::collections::BTreeMap<_, _> =
             ordered.iter().enumerate().map(|(i, id)| (*id, i)).collect();
         let displayed: Vec<_> = rows.iter().map(|g| g.id).collect();
@@ -1230,6 +1381,34 @@ impl App {
                 g.last_sent.as_deref().unwrap_or("chưa đăng")
             ));
             ui.label(&g.input);
+            ui.collapsing("Thành viên theo tài khoản", |ui| {
+                for (name, state, checked) in
+                    core::membership::details(&self.db, g.id).unwrap_or_default()
+                {
+                    let date = chrono::DateTime::from_timestamp(checked, 0)
+                        .map(|time| self.cfg.local(time).format("%d/%m %H:%M").to_string())
+                        .unwrap_or_default();
+                    ui.label(format!(
+                        "{name} · {} · {date}",
+                        match state.as_str() {
+                            "joined" => "Đã tham gia",
+                            "pending_approval" => "Chờ duyệt",
+                            "joining" | "uncertain" => "Chưa rõ kết quả, chỉ kiểm tra lại",
+                            "not_authorized" => "Chưa duyệt quyền tham gia",
+                            "rate_limited" => "Telegram giới hạn",
+                            "inaccessible" => "Không truy cập được",
+                            "conflict" => "Alias trùng peer cần kiểm tra",
+                            _ => "Chưa xác nhận thành viên",
+                        }
+                    ));
+                }
+                if ui.small_button("Thu hồi quyền tham gia nhóm").clicked() {
+                    self.outcome(
+                        core::membership::revoke(&self.db, g.id),
+                        "Đã thu hồi quyền tham gia",
+                    );
+                }
+            });
             components::heading(ui, "Ghi chú");
             let note = ui.add(
                 egui::TextEdit::multiline(&mut self.group_notes)
@@ -2188,6 +2367,7 @@ impl App {
                 self.task(Task::HistoryExport(first.clone(), rows));
             }
             Pick::Import => self.import = text,
+            Pick::GroupImport => self.task(Task::ImportGroupsFile(first.clone())),
             Pick::ReportDir => self.cfg.report.output_directory = text,
             Pick::TestImages => self.test_images = paths.into_iter().take(10).collect(),
             Pick::Media => {
@@ -2616,23 +2796,12 @@ impl App {
                         && !self.input.trim().is_empty()
                     {
                         self.select(1);
-                        self.task(Task::Import {
-                            input: self.input.clone(),
-                            account: self.account,
-                            join: self.join && self.join_ok,
-                        });
-                        self.join_ok = false;
+                        let input = std::mem::take(&mut self.input);
+                        self.task(Task::ImportGroups(input));
                     }
-                    if ui.checkbox(&mut self.join, "Tự tham gia").changed() {
-                        self.cfg.groups.auto_join_after_authorized_import = self.join;
-                    }
-                    if self.join && self.account.is_some() {
-                        ui.menu_button("Quyền…", |ui| {
-                            ui.checkbox(
-                                &mut self.join_ok,
-                                "Tôi xác nhận quyền tham gia bằng tài khoản đã chọn",
-                            );
-                        });
+                    if ui.button("Đồng bộ nhóm").clicked() {
+                        self.select(1);
+                        self.sync_membership();
                     }
                 });
             });
@@ -2970,6 +3139,18 @@ impl eframe::App for App {
                     self.test_capture = Some(capture);
                 }
                 Reply::Started => self.note = "Đang gửi lượt đã duyệt…".into(),
+                Reply::GroupImportSummary(summary) => {
+                    self.note = "Đã lưu danh sách nhóm".into();
+                    self.group_import_summary = Some(summary);
+                }
+                Reply::MembershipDone(error) => {
+                    self.membership_running = false;
+                    self.membership_error = error;
+                    self.note = self
+                        .membership_error
+                        .clone()
+                        .unwrap_or_else(|| "Đã lưu tiến độ đồng bộ nhóm".into());
+                }
                 Reply::Preview(review) => {
                     self.note = "Đã tạo bản xem trước".into();
                     self.review = Some(review);
@@ -3038,7 +3219,7 @@ impl eframe::App for App {
             self.metrics = Dashboard::load(&self.db, &self.cfg).unwrap_or_default();
             self.refreshed = Some(Instant::now());
         }
-        if self.starting || self.metrics.running {
+        if self.starting || self.metrics.running || self.membership_running {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
         self.toolbar(ctx);

@@ -1,5 +1,12 @@
 # Nhật ký thay đổi BG_PR3A
 
+## 2.3.2
+
+- Auto-arrange chờ hai snapshot cửa sổ ổn định và tiếp tục khi IPC Umbriel tạm lỗi trong lúc mở nguội.
+- Nhập nhóm từ clipboard hoặc TXT độc lập với tham gia. SQLite giữ alias và trạng thái thành viên theo từng tài khoản.
+- Đồng bộ các tài khoản và nhóm đang bật, dùng quyền tham gia đã duyệt. Lượt đồng bộ giữ tiến độ khi tạm dừng hoặc gặp FloodWait.
+- Sao lưu SQLite trước khi nâng lên schema 6. Cập nhật binary và `worker/telegram_worker.py` cùng nhau.
+
 ## 2.3.1
 
 - Chờ đủ cửa sổ profile thật trước khi tự sắp xếp Telegram Desktop. Dùng cùng backend với nút Sắp xếp và CLI.

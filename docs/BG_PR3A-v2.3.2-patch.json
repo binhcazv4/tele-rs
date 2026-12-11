@@ -1,0 +1,211 @@
+{
+  "project": "BG_PR3A",
+  "spec_version": "2.3.2",
+  "type": "incremental_patch",
+  "base_version": "2.3.1",
+  "base_ref": "v2.3.1",
+  "repository": "https://github.com/binhcazv4/tele-rs/",
+  "language": "vi-VN",
+  "agent_instruction": "Triển khai patch này trên source hiện tại, giữ nguyên chức năng v2.3.0 và v2.3.1 không xung đột. Hai trọng tâm: sửa auto-arrange khi khởi động nguội Umbriel và quản lý nhóm/thành viên độc lập với nhập link. Tận dụng backend đang hoạt động, UI egui, Telethon và SQLite. Không redesign toàn bộ, không sửa Umbriel, không dùng AI runtime. Kiểm tra source thực tế trước khi sửa; không giả định schema, API hay tên hàm từ đặc tả. Không phát hành kết quả kiểm thử giả.",
+  "observed_runtime": {
+    "version": "bg_pr3a 2.3.1",
+    "umbriel": "1.0.0 (v1.0.0-9-g190c3397bfdf)",
+    "config": {
+      "auto_arrange": true,
+      "layout": "horizontal",
+      "monitor": "HDMI-A-1",
+      "gap_logical_px": 0,
+      "reuse_existing": true,
+      "umbriel_scrolling": true,
+      "umbriel_workspace": "BG_PR3A",
+      "umbriel_fixed_width": 0
+    },
+    "cold_start_log": [
+      {
+        "time": "18:19:11.215",
+        "event": "launch_batch_5"
+      },
+      {
+        "time": "18:19:11.296",
+        "event": "window_waiting"
+      },
+      {
+        "time": "18:19:11.306",
+        "event": "window_ready_0_of_5"
+      },
+      {
+        "time": "18:19:12.152",
+        "event": "auto_arrange_incomplete"
+      }
+    ],
+    "warm_start_log": [
+      {
+        "time": "18:21:20.583",
+        "event": "launch_batch_5"
+      },
+      {
+        "time": "18:21:20.602",
+        "event": "window_waiting"
+      },
+      {
+        "time": "18:21:20.608",
+        "event": "window_ready_5_of_5"
+      },
+      {
+        "time": "18:21:20.614",
+        "event": "arranging"
+      },
+      {
+        "time": "18:21:20.809",
+        "event": "verified"
+      }
+    ],
+    "confirmed": "CLI arrange-windows và open-windows khi 5 cửa sổ đã chạy đều trả complete cho cả 5, detail: 5 cột Scrolling · 1912 px logical. Người dùng xác nhận xếp đúng. Cold start thất bại trước event arranging, khoảng 856 ms sau window_waiting, dù timeout dự kiến 20 s.",
+    "hypothesis_not_proven": "Vòng chờ thoát sớm do Result/ toán tử ?, IPC tạm lỗi, nhận diện cửa sổ chưa ổn định, hoặc điều kiện khác. Xác minh call graph và nguyên nhân lỗi thực, không coi giả thuyết là kết luận. Chưa có lỗi gốc trong log. Không hardcode số cửa sổ, PID, ID tài khoản hay màn hình."
+  },
+  "patch_2_3_2": {
+    "auto_arrange": {
+      "scope": "src/platform/desktop.rs, src/platform/desktop/control.rs, src/platform/desktop/scrolling.rs và entrypoint GUI/CLI tương ứng; xác minh file thực tế.",
+      "requirements": [
+        "Tái sử dụng backend arrange-windows đã được người dùng xác nhận chạy được; không thay thuật toán Scrolling, không sửa compositor hay Windows ngoài regression cần thiết.",
+        "Đọc call graph từ Mở tất cả, Mở đã chọn, CLI open-windows, Sắp xếp lại và orchestration tự động. Xác định nguyên nhân thoát trước arranging; rà soát ready_windows và mọi dấu ?, error propagation, timeout và trạng thái target.",
+        "Một snapshot IPC cho mỗi vòng poll, kiểm tra mỗi 200 ms bằng monotonic clock, deadline readiness 20 giây mặc định. Không fixed sleep, không busy loop. Chỉ coi target ready khi toplevel đúng profile, process birth/PID/ID, geometry hợp lệ, không child/popup, không nhầm cửa sổ ngoài scope. Không yêu cầu visible trong viewport.",
+        "Đợi đủ N target đã xác minh, và ID/hình học đủ ổn định qua hai snapshot liên tiếp (không yêu cầu x/y bất biến khi compositor đang animate nếu không ảnh hưởng readiness). Sau đó arrange ngay, không đợi hết timeout.",
+        "Phân loại lỗi tạm thời (IPC chưa sẵn sàng, cửa sổ vừa tạo/chưa đủ metadata) để tiếp tục poll đến deadline; ghi nguyên nhân và lần thử. Lỗi quyền, revoked, sai profile, cấu hình không hợp lệ hoặc ambiguity không thể giải quyết thì fail closed, không đoán và không tác động cửa sổ khác. Không nuốt lỗi.",
+        "Nếu trạng thái window thay đổi khi arrange, re-snapshot và retry có giới hạn nếu an toàn/idempotent, dùng deadline rõ ràng; không restart hoặc spawn lại Telegram, không lặp gửi bài/báo cáo. Nếu partial mutation, reconcile trước retry. Timeout báo thiếu target và trạng thái thật.",
+        "Dùng cùng orchestration cho GUI và CLI; tránh gọi subprocess CLI nếu có thể gọi helper Rust trực tiếp. Lock tác vụ focus-sensitive, cancel, không block egui render thread. Khi auto_arrange=false, chỉ mở; manual arrange vẫn hoạt động.",
+        "Giữ mặc định enabled target; Mở đã chọn là ngoại lệ explicit selected AND enabled. Không chạm tài khoản báo cáo, Telegram cá nhân hay cửa sổ khác. Không chuyển layout workspace có ứng dụng ngoài scope.",
+        "Verify workspace/output, column duy nhất theo priority, floating state, geometry và fit thực tế sau arrange. Tính gap, border, usable area, minimum size; báo overflow thật, không tự fallback floating. Không hardcode 5 hoặc 1920.",
+        "Log stage + elapsed_ms + expected/ready counts + error class + redacted cause: launch_batch, window_waiting, readiness_retry, window_ready, arranging, arrange_retry, verified, timeout/failed. Không log session, API hash, nội dung tin nhắn hay invite token. GUI hiện trạng thái gọn và nút retry, CLI JSON giữ tương thích."
+      ]
+    },
+    "group_import": {
+      "goal": "Nhập và lưu danh sách nhóm độc lập với join; quên tick lúc nhập không làm mất danh sách. Hỗ trợ danh sách lớn khoảng 300 mục, không yêu cầu chọn từng tài khoản/nhóm.",
+      "inputs": [
+        "@username",
+        "t.me/username",
+        "https://t.me/username",
+        "https://t.me/+invite",
+        "https://t.me/joinchat/invite",
+        "link tin nhắn công khai có thể xác minh peer",
+        "clipboard nhiều mục",
+        "TXT UTF-8"
+      ],
+      "requirements": [
+        "Parse deterministic bằng Rust/worker hiện có, hỗ trợ newline, whitespace, comma/semicolon khi không thuộc URL; trim và bỏ dòng trống, reject URL lạ/không hợp lệ, không tự mở browser. Không dùng AI. Public username canonical lowercase; private invite token case-sensitive, không lowercase hoặc log token. Không nhầm link tin nhắn với invite hay link người dùng/bot.",
+        "Lưu nhóm hợp lệ trong transaction kể cả chưa join hoặc chưa resolve được peer ID; unresolved có định danh tạm và trạng thái riêng, không đủ điều kiện đăng. Link lỗi có kết quả từng mục, không làm mất các mục khác.",
+        "Không bắt chọn tài khoản để chỉ nhập/lưu danh sách. Nếu còn checkbox join lúc nhập, nó không phải điều kiện lưu và không phải cách duy nhất để join. Không tự tạo quyền chỉ từ việc dán link. Nếu có tùy chọn sync sau import, dùng đúng scope đã được người dùng cho phép; mặc định import là lưu, nút Đồng bộ nhóm là hành động rõ ràng.",
+        "Hiện summary tổng số mục, mới, trùng nội bộ, đã tồn tại, unresolved, lỗi; không popup từng dòng. Không yêu cầu dán lại link để đồng bộ sau đó. Giữ thứ tự ưu tiên, enabled, lịch sử và cycle state khi import lại. Nhóm mới được bật cho quản lý theo quy tắc hiện có, nhưng enabled không đồng nghĩa có quyền tham gia/đăng."
+      ]
+    },
+    "deduplication": {
+      "rules": [
+        "Dedup trước request bằng canonical public username/link hoặc invite token đúng case. Resolve peer ID khi có thể; identity là Telegram peer loại + ID chuẩn hóa (hoặc marked peer ID có kiểu rõ ràng), không dùng title/username làm khóa cuối, không dùng access_hash làm identity.",
+        "Một nhóm thực chỉ có một bản ghi global; nhiều username/link alias map về cùng nhóm. Invite khác nhau có thể cùng peer; merge chỉ khi xác minh được identity, không đoán từ title. Unresolved vẫn lưu riêng có unique normalized key, merge khi có bằng chứng.",
+        "SQLite unique constraint/index cho canonical peer đã xác minh và alias phù hợp; membership unique (account_id, group_id). Dùng transaction/upsert để tránh race. Không tạo một group row cho mỗi account. Access hash/entity cache có thể phụ thuộc account; không chia sẻ bừa.",
+        "Migration an toàn: backup database, dùng schema version, giữ referential integrity, lịch sử/priority/preset/permissions/cycle; không tự mở rộng quyền hoặc reset progress khi merge. Nếu dữ liệu conflict không giải quyết an toàn thì báo để kiểm tra, không xóa. Idempotent, kiểm thử rollback.",
+        "Nhập lại cùng danh sách không tạo group hoặc membership trùng, không rejoin nhóm đã tham gia, không gửi lại yêu cầu đang pending, không đăng trùng cùng vòng. Không tự chạy publish khi sync."
+      ]
+    },
+    "membership_sync": {
+      "ui_primary_action": "Đồng bộ nhóm",
+      "default_scope": "Tất cả tài khoản publisher đang bật và tất cả nhóm đang bật, trong phạm vi đã được người dùng xác nhận quyền tham gia. Không yêu cầu chọn lại account, group hoặc nhập lại link.",
+      "selection_semantics": {
+        "enabled_account": "included nếu đủ điều kiện và có quyền",
+        "disabled_account": "excluded",
+        "enabled_group": "included nếu có quyền",
+        "disabled_group": "excluded",
+        "selected_checkbox": "chỉ thao tác ngoại lệ; không lọc mặc định",
+        "report_account": "excluded"
+      },
+      "authorization": "Một lần xác nhận rõ phạm vi được phép (tài khoản, nhóm và mục đích tương ứng) hoặc tái sử dụng quyền đã lưu hợp lệ. Enabled chỉ chọn phạm vi vận hành, không cấp quyền mới. Không hỏi lại cho cùng scope đã duyệt; scope mới/chưa duyệt chỉ kiểm tra hoặc giữ pending authorization. Quyền tham gia không đồng nghĩa quyền đăng/quảng bá. Chỉ thực hiện với nhóm do người dùng cung cấp và được phép, không tự tìm thêm nhóm, không vượt giới hạn, không gửi tin nhắn trong sync.",
+      "state_model": [
+        "unknown",
+        "checking",
+        "joined",
+        "not_joined",
+        "pending_approval",
+        "not_authorized",
+        "unresolved",
+        "inaccessible",
+        "rate_limited",
+        "error"
+      ],
+      "requirements": [
+        "Bấm Đồng bộ nhóm là hành động duy nhất thường ngày. Snapshot enabled accounts/groups tại đầu job, kiểm tra lại enabled và authorization trước mọi mutation; disabled/revoked được dừng ngay, nhóm/tài khoản mới không tự thêm vào job đang chạy. Không yêu cầu chọn tất cả lại. Nếu 0 target, báo rõ và không chạy.",
+        "Đồng bộ trạng thái thành viên của từng cặp account/group đã lưu bằng worker Telethon; tận dụng trạng thái server/cache hợp lệ và đối chiếu dialogs chỉ trong allowlist đã nhập, không tự import chat ngoài phạm vi. Không dựa chỉ vào local flag hoặc việc resolve được entity.",
+        "Với nhóm đã là thành viên thì skip join. Nhóm cần duyệt thì ghi pending, không gửi lại. Với nhóm chưa tham gia, chỉ thực hiện yêu cầu join nếu đã có quyền xác nhận hợp lệ và Telegram cho phép. Không xử lý nhóm cấm/hết hạn bằng cách tìm link thay thế hay đổi account.",
+        "Lưu trạng thái membership riêng theo account/group và thời điểm kiểm tra. Trạng thái quyền đăng riêng theo account/group và mục đích, không coi joined là publishable. Chặn publish khi chưa đủ quyền hoặc membership chưa phù hợp.",
+        "Job bền vững, có pause/resume/cancel, lưu trạng thái và cursor/checkpoint theo cặp; tiếp tục kiểm tra lại trạng thái server trước retry hành động không rõ kết quả. Không tự gửi lại join request nếu chưa xác minh. Không tự chạy trên scheduler khi chưa có thiết lập/ủy quyền rõ ràng.",
+        "Tuân thủ FloodWait, giới hạn tham gia và anti-abuse của Telegram; tạm dừng phần bị giới hạn theo server, giữ tiến độ và thông báo. Không đổi account, proxy, session hoặc điều chỉnh tốc độ nhằm né giới hạn. Không hứa hoàn thành 300 nhóm hoặc 1500 cặp. Không xử lý hành động ngoài scope; không tạo traffic lặp vô ích.",
+        "Dùng API/worker hiện có, không tự điều khiển GUI Telegram cho join. Giữ session gốc, không in token, hash hoặc số điện thoại. Nếu phải đổi worker protocol thì version/capability check, backward compatibility và đóng gói worker đồng bộ; không giả định chỉ thay binary đủ."
+      ]
+    },
+    "group_inspector": {
+      "requirements": [
+        "Giữ dashboard và các Inspector V2.3.1; chỉ cải thiện vùng Nhóm, không thêm tab lớn hoặc redesign lan man.",
+        "Nút Đồng bộ nhóm rõ ràng cạnh thao tác nhập; có Dán danh sách và Nhập TXT. Không có checkbox Chọn tất cả bắt buộc, không cần picker account/group khi chạy mặc định.",
+        "Hiển thị ngắn số account bật, group bật và trạng thái job; phân biệt số nhóm duy nhất và số cặp membership, ví dụ 300 nhóm/5 account là tối đa 1500 cặp trước lọc quyền. Không hiển thị con số giả.",
+        "Danh sách nhóm duy nhất, search/filter (tất cả, chưa đủ thành viên, đã đủ, chờ duyệt, lỗi, tắt), virtual scroll hoặc pagination, vùng cuộn độc lập. Các trạng thái chi tiết từng account chỉ mở khi cần, không hiện ma trận 300x5 mặc định.",
+        "Hiển thị tiến độ, skip, pending, error, hạn chế Telegram và nút Tạm dừng/Tiếp tục/Dừng khi phù hợp; không spam popup. Summary sau import phân biệt trùng, mới, unresolved, lỗi. Giữ enabled/order/history qua reload.",
+        "Tùy chọn nâng cao/ngoại lệ thu gọn, thao tác mặc định không chọn lại. Giữ viền rõ, theme, kích thước nút vừa phải, không tràn cửa sổ chính."
+      ]
+    },
+    "tests": [
+      {
+        "name": "cold_start_transient_error",
+        "expect": "0/5, lỗi IPC/metadata tạm thời trong giây đầu, sau đó 2/5 rồi 5/5 ổn định; không thoát trước deadline, arrange đúng target và verified."
+      },
+      {
+        "name": "cold_start_real_umbriel",
+        "expect": "Trên Umbriel thật, đóng riêng managed Telegram bằng thao tác được phép, mở tất cả từ trạng thái nguội; một lần bấm tự tạo/chọn workspace và fit đúng cột, không cần CLI lần hai. Lưu snapshot IPC và log trước/sau đã redaction. Không tuyên bố pass nếu chưa chạy thật."
+      },
+      {
+        "name": "warm_start_and_selected",
+        "expect": "Reuse không spawn trùng, arrange nhanh; Mở đã chọn chỉ target selected AND enabled; giữ Floating/Windows và auto_arrange=false."
+      },
+      {
+        "name": "retry_timeout_identity",
+        "expect": "Lỗi tạm retry, permanent fail rõ ràng, timeout báo target thiếu; không đụng app khác; partial reconcile, double click/cancel an toàn."
+      },
+      {
+        "name": "import_mixed_300",
+        "expect": "Fixture 300 dòng có username, URL, invite, duplicate, invalid, unresolved; đúng summary, không bắt chọn account, lưu mục hợp lệ; import lần hai không tăng group trùng."
+      },
+      {
+        "name": "canonical_peer_alias",
+        "expect": "Nhiều alias cùng verified peer chỉ một group; token case-sensitive; hai group cùng title không merge. Transaction/unique constraint chống concurrent import; giữ lịch sử và quyền."
+      },
+      {
+        "name": "enabled_scope",
+        "expect": "Nhiều account/group gồm enabled và disabled; không selection vẫn lấy đúng enabled scope được ủy quyền; checkbox không làm hẹp mặc định; report account excluded. Revocation/disable giữa job chặn mutation."
+      },
+      {
+        "name": "membership_matrix",
+        "expect": "Một group có nhiều membership khác nhau; joined skip, pending skip, unknown check, unauthorized không join, quyền đăng tách riêng; không yêu cầu nhập lại."
+      },
+      {
+        "name": "resume_and_rate_limit",
+        "expect": "Mock FloodWait, network failure, crash, unknown response và cancellation; giữ checkpoint, tuân server wait, không đổi account để né, không duplicate request/publish."
+      },
+      {
+        "name": "migration_regression",
+        "expect": "Upgrade từ DB/config v2.3.1, merge dedup có kiểm chứng, rollback được; giữ session, enabled, priority, cycle, lịch sử, presets, capture, reports. Kiểm tra Rust/worker protocol và Windows compatibility."
+      },
+      {
+        "name": "gui_compact",
+        "expect": "Ảnh GUI thật với danh sách lớn, inspector không overflow, nút Đồng bộ nhóm không cần chọn lại; kiểm tra cold start và sync status. Dùng fixture/mock cho membership tests, không tự thực hiện join hàng loạt trên tài khoản thật."
+      }
+    ],
+    "delivery": {
+      "version": "2.3.2 proposed",
+      "requirements": [
+        "Kiểm tra git diff và schema thực tế. Chỉ đổi file liên quan; giữ local changes hợp lệ. cargo fmt --check, cargo check --locked --bin bg_pr3a, cargo test --locked, cargo build --release --locked --bin bg_pr3a; chạy worker tests khi sửa Python.",
+        "Tận dụng Cargo cache, không cargo clean; giữ nguyên runtime nếu không đổi. Nếu worker thay đổi, phát hành binary + worker tương thích, không hướng dẫn thay binary đơn lẻ. Backup bản cũ và database trước migration. Kiểm tra checksum sau khi tạo artifacts.",
+        "Changelog rõ lỗi auto-arrange và group sync/dedup. Báo nguyên nhân cold-start thực tế, changed files, tests pass/fail, giới hạn chưa kiểm chứng, migration/rollback và hướng cập nhật. Không ghi pass cho runtime test chưa thực hiện.",
+        "Không thay source Umbriel, không tự chạy join/publish/report trên tài khoản thật khi chưa có phép riêng. Giữ chức năng Windows, capture, scheduler, report và toàn bộ dữ liệu hiện tại."
+      ]
+    }
+  },
+  "definition_of_done": "Một lần mở tất cả tự xếp native Scrolling từ cold start, không cần CLI lần hai; một nút Đồng bộ nhóm dùng mặc định toàn bộ account/group đang bật và được cấp quyền, không chọn lại hoặc nhập lại, có trạng thái riêng theo account/group, chống trùng thực sự, tôn trọng giới hạn Telegram, không phát sinh tác vụ đăng bài hay mất dữ liệu. Chỉ tuyên bố hoàn thành những phần đã kiểm chứng."
+}

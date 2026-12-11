@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory(prefix="bg231-gui-") as temporary:
     columns = []
     calls = []
     faults = []
-    visible = 2 if scenario in ("cold", "cancel") else 4 if scenario == "timeout" else 5
+    visible = 2 if scenario in ("cold", "transient", "cancel") else 4 if scenario == "timeout" else 5
     inject = scenario == "ipc"
 
     def processes():
@@ -89,6 +89,14 @@ with tempfile.TemporaryDirectory(prefix="bg231-gui-") as temporary:
                     command = request["cmd"]
                     if command == "windows":
                         answer = windows()
+                        if scenario == "transient" and len(processes()) == 6 and not calls:
+                            attempts = state.get("attempts", 0)
+                            state["attempts"] = attempts + 1
+                            if attempts == 1:
+                                stream.sendall(b'{"incomplete":\n')
+                                continue
+                            if attempts == 2:
+                                answer = [dict(row, id="", w=0) if row["id"] == "win-0" else row for row in answer]
                     elif command == "outputs":
                         answer = [dict(name="HDMI-fixture", enabled=True, focused=True,
                                        usable_area=dict(x=0,y=0,width=1920,height=1080))]
@@ -184,7 +192,7 @@ with tempfile.TemporaryDirectory(prefix="bg231-gui-") as temporary:
         else:
             click(1300, 397, 2 if scenario == "cold" else 1)
         wait_for(lambda: f"launch_batch_{len(selected)}" in logs())
-        if scenario in ("cold", "cancel", "timeout"):
+        if scenario in ("cold", "transient", "cancel", "timeout"):
             initial = visible
             wait_for(lambda: len(processes()) == 6 and f"window_ready_{initial}_of_5" in logs())
             assert not calls
@@ -202,8 +210,10 @@ with tempfile.TemporaryDirectory(prefix="bg231-gui-") as temporary:
                 wait_for(lambda: "verified" in logs())
                 assert before==processes()
             else:
-                time.sleep(.5)
+                time.sleep(.65)
                 assert not calls
+                if scenario == "transient":
+                    assert "readiness_retry_ipc_reply" in logs()
                 visible=5
         if scenario=="off":
             wait_for(lambda: "auto_arrange_disabled" in logs())
@@ -218,7 +228,7 @@ with tempfile.TemporaryDirectory(prefix="bg231-gui-") as temporary:
                 subprocess.run(["import","-window",window,os.environ["BG231_SCREEN"]+".error.png"],check=True)
         elif scenario!="cancel":
             wait_for(lambda: "verified" in logs())
-        if scenario in ("cold","warm","selected","timeout","off"):
+        if scenario in ("cold","transient","warm","selected","timeout","off"):
             assert calls.count("workspace-set-layout")==1
             assert [rows[index]["column"] for index in selected]==list(range(len(selected)))
             assert all(rows[index]["workspace"]=="old" for index in rows if index not in selected)

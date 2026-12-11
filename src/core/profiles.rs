@@ -128,7 +128,9 @@ pub fn links(input: &str) -> Vec<Result<String>> {
 }
 
 pub fn normalize(link: &str) -> Result<String> {
-    let raw = if link.starts_with("t.me/") || link.starts_with("telegram.me/") {
+    let raw = if let Some(name) = link.strip_prefix('@') {
+        format!("https://t.me/{name}")
+    } else if link.starts_with("t.me/") || link.starts_with("telegram.me/") {
         format!("https://{link}")
     } else {
         link.to_owned()
@@ -145,6 +147,24 @@ pub fn normalize(link: &str) -> Result<String> {
         return Err("Chỉ nhận liên kết nhóm t.me hoặc telegram.me".into());
     }
     let raw = url.path().trim_matches('/');
+    let raw = if let Some((name, suffix)) = raw.split_once('/')
+        && !matches!(name, "joinchat" | "c" | "s")
+        && !name.starts_with('+')
+        && suffix.split('/').count() <= 2
+        && suffix
+            .split('/')
+            .all(|part| part.parse::<u32>().is_ok_and(|id| id > 0))
+    {
+        name
+    } else {
+        raw
+    };
+    if matches!(
+        raw.to_ascii_lowercase().as_str(),
+        "joinchat" | "share" | "addstickers" | "proxy" | "login" | "resolve" | "socks"
+    ) {
+        return Err("Liên kết không xác định nhóm Telegram".into());
+    }
     let token = raw
         .strip_prefix("joinchat/")
         .map(|x| format!("+{x}"))

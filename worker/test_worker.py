@@ -56,6 +56,27 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait({self.service.qr_task})
             self.assertEqual((await self.service.qr_status(client, False))["state"], "2fa")
 
+    async def test_membership_verified_invite_skips_join_and_preserves_token_case(self):
+        from telethon import types
+        chat = types.Chat(id=21, title="Nhóm", photo=types.ChatPhotoEmpty(),
+                          participants_count=2, date=datetime.now(timezone.utc), version=1)
+        client = AsyncMock(return_value=types.ChatInviteAlready(chat=chat))
+        checked = await self.service.membership(client, "https://t.me/+CaseAa", -21, True)
+        self.assertEqual(checked["state"], "joined")
+        self.assertEqual(client.await_count, 1)
+        self.assertEqual(client.await_args.args[0].hash, "CaseAa")
+        with self.assertRaises(PermissionError):
+            await self.service.membership(client, "https://t.me/+CaseAa", -999, True)
+        self.assertEqual(client.await_count, 2)
+
+    async def test_membership_public_user_is_never_joined(self):
+        from telethon import types
+        client = AsyncMock()
+        client.get_entity = AsyncMock(return_value=types.User(id=8, bot=True))
+        with self.assertRaises(ValueError):
+            await self.service.membership(client, "https://t.me/fixture_bot", None, True)
+        client.assert_not_awaited()
+
     async def test_report_requires_expected_identity(self):
         client = Mock(get_me=AsyncMock(return_value=Mock(id=7)))
         with patch.object(self.service, "client", AsyncMock(return_value=client)):

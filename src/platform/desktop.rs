@@ -564,30 +564,74 @@ fn batch_windows(
 
     let result = (|| -> Result<()> {
         log_stage("info", "window_waiting");
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let mut previous = None;
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(20);
+        let mut previous_count = None;
+        let mut previous = Vec::new();
+        let mut attempt = 0;
         let ready = loop {
             if cancelled() {
                 return Err("Đã hủy chờ cửa sổ. Chưa sắp xếp".into());
             }
-            let windows = ready_windows(&targets)?;
-            let count = windows.iter().flatten().count();
-            if previous != Some(count) {
-                phase(
-                    &mut update,
-                    count,
-                    "window_waiting",
-                    "Đang đợi cửa sổ Telegram",
-                );
-                log_stage("info", &format!("window_ready_{count}_of_{total}"));
-                previous = Some(count);
-            }
-            if count == total {
-                break windows;
+            attempt += 1;
+            let next_poll = Instant::now() + Duration::from_millis(200);
+            let observed = match control::WindowSnapshot::fetch() {
+                Ok(snapshot) => Some(ready_windows(&snapshot, &targets)?),
+                Err(error) => {
+                    if error
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|io| io.kind() == std::io::ErrorKind::PermissionDenied)
+                    {
+                        log_stage("warn", "readiness_failed_permission");
+                        return Err("Không có quyền đọc IPC cửa sổ".into());
+                    }
+                    let class = if error.is::<serde_json::Error>() {
+                        "ipc_reply"
+                    } else if error.is::<std::io::Error>() {
+                        "ipc_transport"
+                    } else {
+                        "ipc_unavailable"
+                    };
+                    log_stage(
+                        "warn",
+                        &format!(
+                            "readiness_retry_{class}_attempt_{attempt}_elapsed_ms_{}_expected_{total}_ready_{}",
+                            start.elapsed().as_millis(),
+                            previous_count.unwrap_or(0)
+                        ),
+                    );
+                    None
+                }
+            };
+            if let Some(windows) = observed {
+                let count = windows.iter().flatten().count();
+                if previous_count != Some(count) {
+                    phase(
+                        &mut update,
+                        count,
+                        "window_waiting",
+                        "Đang đợi cửa sổ Telegram ổn định",
+                    );
+                    log_stage(
+                        "info",
+                        &format!(
+                            "window_ready_{count}_of_{total}_elapsed_ms_{}",
+                            start.elapsed().as_millis()
+                        ),
+                    );
+                    previous_count = Some(count);
+                }
+                if count == total && stable_windows(&previous, &windows) {
+                    break windows;
+                }
+                previous = windows;
+            } else {
+                previous.clear();
             }
             if Instant::now() >= deadline {
-                for (profile, window) in targets.iter().zip(windows) {
-                    if window.is_none() {
+                let count = previous.iter().flatten().count();
+                for (index, profile) in targets.iter().enumerate() {
+                    if count == total || previous.get(index).is_none_or(Option::is_none) {
                         update(
                             count,
                             total,
@@ -595,15 +639,27 @@ fn batch_windows(
                                 account: profile.id,
                                 name: profile.name.clone(),
                                 state: "timeout".into(),
-                                detail: "Hết thời gian chờ cửa sổ Telegram".into(),
+                                detail: "Chưa xác nhận cửa sổ ổn định trước hạn".into(),
                             },
                         );
                     }
                 }
-                return Err(format!("Chỉ thấy {count}/{total} cửa sổ. Chưa sắp xếp").into());
+                log_stage(
+                    "warn",
+                    &format!(
+                        "readiness_timeout_elapsed_ms_{}_expected_{total}_ready_{count}",
+                        start.elapsed().as_millis()
+                    ),
+                );
+                return Err(format!(
+                    "Hết thời gian chờ, thấy {count}/{total} cửa sổ. Chưa sắp xếp"
+                )
+                .into());
             }
             std::thread::sleep(
-                Duration::from_millis(200).min(deadline.saturating_duration_since(Instant::now())),
+                next_poll
+                    .min(deadline)
+                    .saturating_duration_since(Instant::now()),
             );
         };
         let selected: Vec<_> = targets.iter().map(|profile| profile.id).collect();
@@ -622,22 +678,50 @@ fn batch_windows(
         {
             return Err("Danh sách hoặc quyền profile đã thay đổi. Chưa sắp xếp".into());
         }
-        let fresh = ready_windows(&targets)?;
-        let mut verified = Vec::with_capacity(total);
-        for ((previous, current), profile) in ready.into_iter().zip(fresh).zip(targets) {
-            match (previous, current) {
-                (Some(previous), Some(current)) if control::same_identity(&previous, &current) => {
-                    verified.push((current, profile));
-                }
-                _ => return Err("Cửa sổ đã đổi trước khi xếp. Hãy thử lại".into()),
-            }
-        }
+        let verified: Vec<_> = ready.into_iter().flatten().zip(targets).collect();
         if cancelled() {
             return Err("Đã hủy trước khi sắp xếp".into());
         }
         log_stage("info", "arranging");
         phase(&mut update, total, "arranging", "Đang sắp xếp cửa sổ");
-        let results = control::apply(verified, config, Operation::Arrange)?;
+        let results = match control::apply(verified.clone(), config, Operation::Arrange, true) {
+            Err(error) if retryable_ipc(error.as_ref()) && !cancelled() => {
+                log_stage("warn", "arrange_retry_ipc_after_recheck");
+                let profiles: Vec<_> = verified
+                    .iter()
+                    .map(|(_, profile)| profile.clone())
+                    .collect();
+                let snapshot = control::WindowSnapshot::fetch()?;
+                let seen = ready_windows(&snapshot, &profiles)?;
+                let unchanged = verified.iter().zip(&seen).all(|((old, _), fresh)| {
+                    fresh
+                        .as_ref()
+                        .is_some_and(|fresh| control::same_identity(old, fresh))
+                });
+                if !unchanged || cancelled() {
+                    return Err("Cửa sổ đã đổi hoặc thao tác bị hủy trước khi thử xếp lại".into());
+                }
+                let scope = open_profiles(db, config, &selected)?;
+                if scope.len() != profiles.len()
+                    || !scope.iter().zip(&profiles).all(|((_, _, status), old)| {
+                        status.as_ref().is_ok_and(|current| {
+                            current.id == old.id
+                                && current.directory == old.directory
+                                && current.executable == old.executable
+                        })
+                    })
+                {
+                    return Err("Phạm vi profile đã đổi trước khi thử xếp lại".into());
+                }
+                control::apply(
+                    seen.into_iter().flatten().zip(profiles).collect(),
+                    config,
+                    Operation::Arrange,
+                    false,
+                )?
+            }
+            result => result?,
+        };
         let complete = results
             .iter()
             .filter(|status| status.state == "complete")
@@ -652,7 +736,13 @@ fn batch_windows(
             )
             .into());
         }
-        log_stage("info", "verified");
+        log_stage(
+            "info",
+            &format!(
+                "verified_elapsed_ms_{}_expected_{total}_ready_{total}",
+                start.elapsed().as_millis()
+            ),
+        );
         phase(&mut update, total, "verified", "Đã xác nhận bố cục");
         Ok(())
     })();
@@ -680,8 +770,29 @@ fn open_profiles(db: &Connection, config: &Config, selected: &[i64]) -> Result<V
     Ok(rows)
 }
 
-fn ready_windows(targets: &[Profile]) -> Result<Vec<Option<control::Window>>> {
-    let snapshot = control::WindowSnapshot::fetch()?;
+fn retryable_ipc(error: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
+    error.is::<serde_json::Error>()
+        || error.downcast_ref::<std::io::Error>().is_some_and(|error| {
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionRefused
+                    | std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::TimedOut
+                    | std::io::ErrorKind::WouldBlock
+                    | std::io::ErrorKind::BrokenPipe
+            )
+        })
+}
+
+fn stable_windows(a: &[Option<control::Window>], b: &[Option<control::Window>]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a,b)| matches!((a,b), (Some(a),Some(b))
+        if control::same_identity(a,b) && a.area.width == b.area.width && a.area.height == b.area.height))
+}
+
+fn ready_windows(
+    snapshot: &control::WindowSnapshot,
+    targets: &[Profile],
+) -> Result<Vec<Option<control::Window>>> {
     let mut ids = std::collections::HashSet::new();
     targets
         .iter()

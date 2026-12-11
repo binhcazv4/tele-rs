@@ -134,6 +134,14 @@ Mục **Bố cục cửa sổ** trong Inspector tài khoản cho phép chọn pr
 
 `state.db` giữ lịch sử và dữ liệu nghiệp vụ. `sessions/` chứa khóa truy cập Telegram, cần giữ ở thư mục dữ liệu cá nhân. `cache/`, `logs/`, `screenshots/` và `reports/` không nằm trong source. Không chia sẻ thư mục dữ liệu thật hoặc bản sao session. Log ứng dụng ghi tên sự kiện cố định, không ghi payload IPC, QR, mật khẩu hay link mời.
 
+## Nhập và đồng bộ nhóm
+
+**Dán danh sách**, **Nhập TXT** và thanh nhập nhóm chỉ lưu những liên kết bạn cung cấp. Nhập lại cập nhật số liệu trùng và giữ các thiết lập nhóm đang có.
+
+**Đồng bộ nhóm** kiểm tra các tài khoản publisher đã xác thực đang bật với các nhóm đang bật. Mở mục cặp chưa có quyền để xem và xác nhận phạm vi tham gia một lần. Cặp chưa duyệt chỉ được kiểm tra. Quyền đăng bài vẫn nằm ở phần quyền đăng của nhóm. Khi Telegram yêu cầu chờ hoặc kết quả tham gia chưa rõ, BG_PR3A giữ tiến độ và kiểm tra lại trên server trước khi cân nhắc thao tác tiếp theo.
+
+Hotfix v2.3.2 gồm binary và `worker/telegram_worker.py` cùng phiên bản. Dùng lại Python, vendor và thư mục dữ liệu của bản đã cài. Khi mở dữ liệu v2.3.1, ứng dụng tạo `state-before-schema-6-v5.db` trước khi nâng schema. Nếu cần quay lại, đóng app, giữ một bản sao dữ liệu hiện tại rồi khôi phục bộ binary/worker cũ và SQLite v5 đã sao lưu. Bản sao v5 phản ánh thời điểm trước nâng cấp.
+
 ## Umbriel trên Linux
 
 Trong **Tài khoản → Bố trí cửa sổ**, chọn **Scrolling** để đưa profile được quản lý vào một workspace có tên riêng trên màn hình đang chọn. Độ rộng `0` chia theo viewport. Chọn độ rộng cố định khi muốn cuộn ngang. Ứng dụng kiểm tra tiến trình, profile, cửa sổ và workspace trước khi sắp xếp. Tên workspace, màn hình và độ rộng được lưu trong `[window_management]`. **Floating** tiếp tục dùng các bố cục có sẵn.

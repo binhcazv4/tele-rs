@@ -236,6 +236,66 @@ class Service:
             raise ValueError()
         return await self.describe_group(client, entity, "not_member" if getattr(entity, "left", False) else "member")
 
+    async def membership(self, client, link, expected, join):
+        from telethon import errors, functions, types, utils
+        tail = link.removeprefix("https://t.me/")
+        invite = tail.startswith("+")
+        if invite:
+            token = tail[1:]
+            response = await client(functions.messages.CheckChatInviteRequest(token))
+            if isinstance(response, types.ChatInviteAlready):
+                entity = response.chat
+                joined = True
+            elif isinstance(response, types.ChatInvitePeek):
+                entity = response.chat
+                joined = False
+            else:
+                if getattr(response, "broadcast", False):
+                    raise ValueError()
+                if not join:
+                    return {"peer": None, "state": "unresolved"}
+                # An invite without a visible identity can only be authorized
+                # as the exact token. Never mutate an already-bound peer here.
+                if expected is not None:
+                    raise PermissionError()
+                updates = await client(functions.messages.ImportChatInviteRequest(token))
+                chats = [chat for chat in updates.chats if isinstance(chat, (types.Channel, types.Chat))]
+                if len(chats) != 1 or getattr(chats[0], "broadcast", False):
+                    raise WorkerError("worker_error")
+                return {"peer": utils.get_peer_id(chats[0]), "title": chats[0].title, "state": "joined"}
+        else:
+            entity = await client.get_entity(tail)
+            joined = False
+        if not isinstance(entity, (types.Channel, types.Chat)) or getattr(entity, "broadcast", False):
+            raise ValueError()
+        peer = utils.get_peer_id(entity)
+        if expected is not None and peer != expected:
+            raise PermissionError()
+        if not invite:
+            if isinstance(entity, types.Channel):
+                try:
+                    participant = await client(functions.channels.GetParticipantRequest(entity, "me"))
+                    entry = participant.participant
+                    joined = not isinstance(entry, types.ChannelParticipantLeft) and not getattr(entry, "left", False)
+                except errors.UserNotParticipantError:
+                    joined = False
+            else:
+                full = await client(functions.messages.GetFullChatRequest(entity.id))
+                participants = getattr(full.full_chat.participants, "participants", None)
+                if participants is None:
+                    raise PermissionError()
+                me = await client.get_me()
+                joined = any(participant.user_id == me.id for participant in participants)
+        if not joined and join:
+            if invite:
+                await client(functions.messages.ImportChatInviteRequest(token))
+            elif isinstance(entity, types.Channel):
+                await client(functions.channels.JoinChannelRequest(entity))
+            else:
+                raise PermissionError()
+            return await self.membership(client, link, peer, False)
+        return {"peer": peer, "title": entity.title, "state": "joined" if joined else "not_joined"}
+
     async def target(self, client, peer, media=False, document=False):
         from telethon import types
         entity = await client.get_entity(peer)
@@ -279,6 +339,7 @@ class Service:
         op = req["op"]
         if op == "ping":
             result = dependencies()
+            result["membership_protocol"] = 1
             if os.name == "nt":
                 import ctypes
                 result["console"] = bool(ctypes.windll.kernel32.GetConsoleWindow())
@@ -320,6 +381,8 @@ class Service:
         me = await client.get_me()
         if me is None or me.id != req["account"]:
             raise PermissionError()
+        if op in ("membership_check", "membership_join"):
+            return await self.membership(client, req["link"], req.get("peer"), op == "membership_join")
         if op in ("group", "report_group"):
             group = await self.group(client, req["link"], req.get("join", False) and not report)
             if report:
@@ -390,7 +453,10 @@ async def main():
         except Exception as exc:
             name = type(exc).__name__
             code = exc.code if isinstance(exc, WorkerError) else {"FloodWaitError": "flood_wait", "SlowModeWaitError": "flood_wait",
-                    "InviteRequestSentError": "pending", "PasswordHashInvalidError": "invalid_password",
+                    "InviteRequestSentError": "pending", "InviteHashExpiredError": "inaccessible",
+                    "InviteHashInvalidError": "inaccessible", "ChannelPrivateError": "inaccessible",
+                    "UsernameNotOccupiedError": "inaccessible", "UsernameInvalidError": "invalid",
+                    "ChannelsTooMuchError": "join_limit", "UsersTooMuchError": "inaccessible", "PasswordHashInvalidError": "invalid_password",
                     "ChatWriteForbiddenError": "restricted", "UserBannedInChannelError": "restricted",
                     "PermissionError": "restricted", "ValueError": "invalid", "ModuleNotFoundError": "dependency",
                     "DatabaseError": "session_invalid", "OperationalError": "sqlite",

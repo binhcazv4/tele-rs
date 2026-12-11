@@ -7,6 +7,7 @@ mod execution;
 pub mod independent;
 pub mod layout;
 mod logs;
+pub mod membership;
 mod profiles;
 pub mod report;
 pub mod scheduler;

@@ -20,11 +20,9 @@ pub enum Task {
     Diagnose,
     Updates,
     Backup(PathBuf),
-    Import {
-        input: String,
-        account: Option<i64>,
-        join: bool,
-    },
+    ImportGroups(String),
+    ImportGroupsFile(PathBuf),
+    SyncGroups,
     Start,
     Reconcile(i64, i64),
     Preview,
@@ -62,6 +60,8 @@ pub enum Reply {
     DesktopDone(Option<String>),
     Monitors(Vec<desktop::Monitor>),
     CaptureTest(core::independent::Captured),
+    MembershipDone(Option<String>),
+    GroupImportSummary(String),
 }
 
 pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<Reply>) {
@@ -99,6 +99,7 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                 continue;
             }
             let desktop_task = matches!(task, Some(Task::Desktop(..) | Task::ManageDesktop(..)));
+            let membership_task = matches!(task, Some(Task::SyncGroups));
             let result = (|| -> Result<Option<Reply>> {
                 if let Some(Task::Backup(folder)) = &task {
                     let path =
@@ -181,6 +182,40 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                             "Đã duyệt phạm vi chạy hằng ngày".into(),
                         )));
                     }
+                    Some(Task::ImportGroups(_) | Task::ImportGroupsFile(_)) => {
+                        let text = match &task {
+                            Some(Task::ImportGroups(text)) => text.clone(),
+                            Some(Task::ImportGroupsFile(path)) => {
+                                if std::fs::metadata(path)?.len() > 2 * 1024 * 1024 {
+                                    return Err("Tệp danh sách vượt quá 2 MiB".into());
+                                }
+                                std::fs::read_to_string(path)?
+                            }
+                            _ => unreachable!(),
+                        };
+                        let summary = core::membership::import(&mut db, &text)?;
+                        let positions = summary
+                            .invalid
+                            .iter()
+                            .take(12)
+                            .map(usize::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        return Ok(Some(Reply::GroupImportSummary(format!(
+                            "{} mục · {} mới · {} trùng trong danh sách · {} đã có · {} chưa xác minh · {} lỗi{}",
+                            summary.total,
+                            summary.added,
+                            summary.duplicate,
+                            summary.existing,
+                            summary.unresolved,
+                            summary.invalid.len(),
+                            if positions.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" (mục {positions})")
+                            }
+                        ))));
+                    }
                     Some(Task::Scan(path)) => return Ok(Some(Reply::Profiles(core::scan(path)?))),
                     _ => (),
                 }
@@ -195,25 +230,13 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                     }
                     ordinary_lock = Some(core::lock(&root)?);
                     // The lock covers both session files and persisted in-flight state.
-                    if !matches!(task, Some(Task::Test | Task::TestReport(..))) {
+                    if !matches!(
+                        task,
+                        Some(Task::Test | Task::TestReport(..) | Task::SyncGroups)
+                    ) {
                         database::recover(&mut db)?;
                     }
                     worker = None;
-                }
-                if let Some(Task::Import {
-                    input,
-                    account: None,
-                    ..
-                }) = &task
-                {
-                    let mut count = 0;
-                    for link in core::links(input) {
-                        core::import_link(&db, None, &link?, None, false)?;
-                        count += 1;
-                    }
-                    return Ok(Some(Reply::Message(format!(
-                        "Đã lưu {count} liên kết, chưa vào hàng đợi đăng"
-                    ))));
                 }
                 if qr_lock.is_some()
                     && task
@@ -234,32 +257,9 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                         "Đã xác thực Telegram ID {}",
                         core::verify(&db, worker, &path)?
                     ),
-                    Some(Task::Import {
-                        input,
-                        account,
-                        join,
-                    }) => {
-                        let mut results = vec![];
-                        for (index, link) in core::links(&input).into_iter().enumerate() {
-                            let result = link.and_then(|link| {
-                                core::import_link(&db, Some(worker), &link, account, join)
-                            });
-                            results.push(format!(
-                                "{} · {}",
-                                index + 1,
-                                result
-                                    .as_ref()
-                                    .map(|_| "đã xử lý".into())
-                                    .unwrap_or_else(|err| err.to_string())
-                            ));
-                            if let Err(err) = result {
-                                core::register_flood(&db, err.as_ref())?;
-                                if core::blocked(&db)? {
-                                    break;
-                                }
-                            }
-                        }
-                        results.join("\n")
+                    Some(Task::SyncGroups) => {
+                        core::membership::run(&mut db, worker, || context.request_repaint())?;
+                        return Ok(None);
                     }
                     Some(Task::Start) => {
                         let run = core::workflow::prepare(&mut db, &config)?;
@@ -316,6 +316,8 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                         | Task::Scan(_)
                         | Task::Preview
                         | Task::Approve(..)
+                        | Task::ImportGroups(..)
+                        | Task::ImportGroupsFile(..)
                         | Task::ConfigChanged
                         | Task::HistoryExport(..)
                         | Task::Desktop(..)
@@ -391,6 +393,18 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
             if qr_lock.is_none() {
                 worker = None;
                 ticks = 0;
+            }
+            if membership_task {
+                if reply
+                    .send(Reply::MembershipDone(
+                        result.err().map(|error| error.to_string()),
+                    ))
+                    .is_err()
+                {
+                    break;
+                }
+                context.request_repaint();
+                continue;
             }
             if desktop_task {
                 if reply
