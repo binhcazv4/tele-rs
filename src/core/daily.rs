@@ -47,12 +47,19 @@ pub fn review(db: &mut Connection, config: &Config) -> Result<Review> {
     let tx = db.transaction()?;
     let plan = core::preview_daily(&tx, config, Utc::now())?;
     let mut query = tx.prepare(
-        "SELECT p.id,g.title,a.title,p.scope FROM group_permissions p
+        "SELECT p.id,g.title,a.title,p.scope,g.input FROM group_permissions p
          JOIN groups g ON g.id=p.group_id JOIN accounts a ON a.id=p.account
          WHERE p.active=1 ORDER BY g.sort_order IS NULL,g.sort_order,g.title,g.id",
     )?;
     let scope = query
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                super::group_label(&r.get::<_, String>(4)?, &r.get::<_, String>(1)?),
+                r.get(2)?,
+                r.get(3)?,
+            ))
+        })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(Review {
         plan,
@@ -106,11 +113,6 @@ pub fn check(db: &Connection, config: &Config) -> Result<()> {
     )? {
         return Err("Còn bài chưa đối soát. Mở Lịch sử để kiểm tra kết quả.".into());
     }
-    if config.report.enabled
-        && (core::report::identity(db)?.is_none() || core::report::target(db)?.is_none())
-    {
-        return Err("Cần xác thực tài khoản và nhóm nhận báo cáo".into());
-    }
     if core::scope(db)?.is_empty() {
         return Err("Chưa có nhóm được duyệt với tài khoản sẵn sàng".into());
     }
@@ -127,9 +129,6 @@ pub fn prepare(db: &mut Connection, config: &Config) -> Result<i64> {
 
 pub(super) fn prepare_in(db: &Connection, config: &Config) -> Result<i64> {
     check(db, config)?;
-    if !scope_approved(db, config)? {
-        return Err("Cần xem trước và duyệt phạm vi lần đầu hoặc sau khi mở rộng".into());
-    }
     let plan = core::preview_daily(db, config, Utc::now())?;
     if plan.entries.is_empty() {
         return Err(plan

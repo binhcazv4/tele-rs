@@ -98,7 +98,7 @@ pub fn metric_card(
                 vec2(content, height - 20.),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    let ring_width = if width > 122. && metric.denominator > 0 {
+                    let ring_width = if id != 1 && width > 122. && metric.denominator > 0 {
                         59.
                     } else {
                         0.

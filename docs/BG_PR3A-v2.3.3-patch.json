@@ -1,0 +1,149 @@
+{
+  "project": "BG_PR3A",
+  "spec_version": "2.3.3",
+  "type": "incremental_patch",
+  "base_version": "2.3.2",
+  "base_ref": "v2.3.2",
+  "repository": "https://github.com/binhcazv4/tele-rs/",
+  "language": "vi-VN",
+  "agent_instruction": "Ưu tiên sửa nghiệp vụ tham gia nhóm và đăng bài thực tế; đơn giản hóa GUI và hàng đợi. Đặc tả này thay thế các yêu cầu xung đột về Đồng bộ nhóm, xác nhận lặp lại, eligibility dựa trên cache membership và Group Wheel hình tròn. Giữ nguyên chức năng đang hoạt động. Đọc source thực tế trước khi sửa, không giả định tên hàm, schema hay API. Không tạo thêm module, không viết lại framework, không sửa Umbriel, không dùng AI runtime. Chỉ hỗ trợ hoạt động hợp lệ trong nhóm người dùng có quyền tham gia và gửi nội dung; tuân thủ giới hạn Telegram và quy định nhóm.",
+  "observed_runtime": {
+    "version": "2.3.2",
+    "enabled_publishers": 5,
+    "enabled_groups": 346,
+    "membership_job": {"id": 1, "state": "rate_limited", "stored_timestamp": 1797005188},
+    "pair_status": [
+      {"state": "inaccessible", "authorized": 0, "count": 59},
+      {"state": "not_authorized", "authorized": 0, "count": 69},
+      {"state": "queued", "authorized": 0, "count": 1602}
+    ],
+    "membership_status": {"inaccessible": 59, "not_authorized": 69},
+    "group_status": {"not_member": 128, "unverified": 218},
+    "join_permissions_count": 1730,
+    "read_only_diagnostic": {
+      "total_pairs": 1730,
+      "sum_snapshot_authorized": 0,
+      "matching_current_permission_rows": 1730
+    },
+    "user_observed": "Không có tài khoản nào trong 5 tài khoản tham gia thành công nhóm mới. Dashboard báo Không còn nhóm đủ điều kiện trong vòng dù có nhóm đã bật và chưa đăng. Danh sách đang hiện URL đầy đủ thay vì @username. Người dùng không muốn có chức năng Đồng bộ nhóm hay thủ tục xác nhận lặp lại.",
+    "confirmed_vs_hypothesis": "Kết quả SQLite chứng minh snapshot authorized của lượt cũ đều bằng 0 trong khi có bản ghi quyền hiện tại tương ứng; sự tồn tại bản ghi không tự chứng minh mọi cột quyền hay quyền thực tế Telegram. Rà soát điều kiện approved_at_start, quyền hiện hành, nguyên nhân inaccessible và trạng thái job; không coi mọi lỗi đã biết nguyên nhân. Không giả định timestamp có nghĩa cụ thể trước khi đọc schema."
+  },
+  "patch_2_3_3": {
+    "P0_simplify_workflow": {
+      "primary_actions": ["Thêm nhóm", "Tham gia nhóm", "Bắt đầu", "Lịch sử"],
+      "normal_flow": ["Nhập danh sách nhóm", "Thiết lập bài viết và số nhóm mỗi lượt", "Bấm Bắt đầu", "Xử lý nhóm cần thiết trong lượt", "Đăng bài khi có quyền thực tế", "Chụp ảnh và báo cáo nếu bật"],
+      "requirements": [
+        "Bỏ nút Đồng bộ nhóm và toàn bộ giao diện, thống kê tiến độ, bộ lọc, popup phụ thuộc riêng vào luồng Đồng bộ nhóm cũ. Không thay bằng nút Làm mới thành viên hoặc một tên khác cho cùng tác vụ quét toàn bộ.",
+        "Không bắt buộc đồng bộ tất cả thành viên trước khi dùng Bắt đầu. Kiểm tra membership chỉ là bước nội bộ của thao tác thực sự cần, không phải công đoạn người dùng phải tự chạy.",
+        "Bỏ xác nhận lặp lại do app tự đặt ra cho thao tác đã được người dùng thiết lập và cho phép. Không bắt tick lại tài khoản hoặc nhóm đã bật, không duyệt lại preset/lượt mỗi lần, không hiển thị Thiết lập lần đầu như một thủ tục bắt buộc lặp lại.",
+        "Nút Bắt đầu và nút Tham gia nhóm là hành động rõ ràng của người dùng; dùng phạm vi đã cấu hình và được phép, không tự mở rộng sang nhóm hoặc tài khoản khác, không biến việc nhập link hay nhóm công khai thành bằng chứng quyền gửi quảng cáo. Không bỏ xác thực Telegram, quyền thành viên/quyền gửi thực tế hoặc yêu cầu bắt buộc từ hệ điều hành/dịch vụ.",
+        "Giữ giao diện hiện tại ngoài các thay đổi cụ thể ở patch này; không thêm module, tab, xác nhận, workflow hay màn hình mới không được yêu cầu."
+      ]
+    },
+    "P0_group_import_and_display": {
+      "inputs": ["@username", "t.me/username", "https://t.me/username", "link mời hợp lệ", "clipboard nhiều mục", "TXT UTF-8"],
+      "requirements": [
+        "Tái sử dụng parser, canonicalization và dedup V2.3.2. Import là lưu danh sách; không bắt chọn tài khoản để chỉ lưu, không tự gửi bài. Chấp nhận newline, whitespace và dấu phân cách hợp lệ; báo lỗi đầu vào riêng, không làm mất các mục khác.",
+        "Nhóm công khai hiển thị @username ngắn gọn nhất quán trong danh sách vòng, Inspector Nhóm, preview, lịch sử, nhật ký nghiệp vụ, kết quả tham gia và báo cáo. Không hiện http://, https:// hoặc t.me/ làm tên mặc định.",
+        "Nhóm riêng tư hoặc không có username hiển thị tên nhóm thật nếu biết; nếu chưa resolve thì label trung tính rõ trạng thái, không hiện invite token nhạy cảm. Không bịa username. Username có thể đổi; dùng Peer ID đã xác minh làm identity.",
+        "Link nhóm và link tin nhắn là hai dữ liệu khác nhau; click @username có thể mở nhóm, nút Mở bài mở đúng tin nhắn đã gửi. Link đầy đủ public có thể xem/copy qua tooltip hoặc menu chuột phải, không chiếm chiều rộng dòng. Không ghi token mời vào log kỹ thuật.",
+        "Chống trùng trước request theo canonical key và sau resolve theo typed Peer ID; giữ unique constraints và transaction. Nhập lại không reset enabled, priority, tiến độ hoặc lịch sử. Không tạo nhóm riêng cho mỗi tài khoản."
+      ]
+    },
+    "P0_membership_and_old_job": {
+      "goal": "Tham gia nhóm hợp lệ khi cần, sửa trạng thái quyền cũ gây kẹt, bỏ quét Cartesian product bắt buộc trước lượt đăng.",
+      "requirements": [
+        "Rà soát src/core/membership.rs, worker/telegram_worker.py và SQLite migrations thực tế. Xác minh nguồn dữ liệu quyền đang dùng và ý nghĩa từng cột. Không giữ điều kiện snapshot authorized=0 vô thời hạn khi quyền hợp lệ đã được cấp cho cùng phạm vi; kiểm tra quyền hiện hành và xử lý thay đổi phạm vi rõ ràng, không tự nâng quyền.",
+        "Lượt cũ phải được reconcile/đóng an toàn hoặc chuyển sang cơ chế mới có migration; giữ membership đã biết, lịch sử, lỗi và cooldown. Không sửa hàng loạt authorized thành 1, không tự tạo quyền, không reset FloodWait, không tự gửi lại join request chưa xác định kết quả. Backup trước migration, idempotent, không làm mất dữ liệu.",
+        "Nút Tham gia nhóm là thao tác độc lập, mặc định dùng các tài khoản publisher và nhóm đang bật thuộc phạm vi được phép. Không yêu cầu chọn lại hay nhập lại link; selection riêng chỉ là ngoại lệ nếu UI hiện có hỗ trợ. Không đưa tài khoản báo cáo vào publisher scope.",
+        "Chỉ xử lý membership cần thiết cho thao tác người dùng yêu cầu. Dùng thông tin membership đã xác minh nếu còn phù hợp; kiểm tra trực tiếp khi cần, không tự tạo job kiểm tra toàn bộ danh sách như điều kiện bắt đầu. Không tự phát sinh thêm công việc ngoài lượt.",
+        "Nếu chưa tham gia và có quyền tham gia thực tế, xử lý tham gia bằng backend Telethon hiện có. Đã là thành viên thì bỏ qua; pending approval thì chờ, không gửi lại yêu cầu. Không nhầm group với user/bot. Không báo joined chỉ vì request không ném lỗi nếu kết quả chưa xác minh.",
+        "Tuân thủ FloodWait và các giới hạn Telegram; persist thời điểm được phép tiếp tục, không tự chuyển tài khoản để né giới hạn, không retry dồn dập, không reset cooldown khi restart/migration. Không tiếp tục các lỗi quyền, spam restriction, nhóm cấm gửi, invite hết hạn bằng cách vòng qua hạn chế.",
+        "Tách rõ các lỗi thực tế: invalid input, peer unresolved, inaccessible, join pending, already member, membership confirmed, rate limited, restricted/permission denied, transient, unknown outcome. Giữ thông báo Telegram đã lọc bí mật; không gom tất cả thành inaccessible. Không bịa kết quả join.",
+        "UI chỉ hiển thị trạng thái liên quan tới thao tác đang chạy và lỗi cần xử lý; không khôi phục màn hình Đồng bộ nhóm dưới hình thức khác. Tạm dừng/tiếp tục giữ dữ liệu, không hỏi lại quyền đã cấp cho cùng phạm vi."
+      ]
+    },
+    "P0_publish_pipeline": {
+      "goal": "Bắt đầu phải có thể xử lý các nhóm cần đăng trong lượt ngay cả khi cache membership chưa có; không phụ thuộc Đồng bộ nhóm.",
+      "requirements": [
+        "Tách queue eligibility khỏi cached membership. Nhóm hợp lệ, đang bật, chưa hoàn thành vòng và trong phạm vi được phép phải xuất hiện trong hàng đợi, kể cả unknown/not_member/unverified. Nhóm chưa resolve được giữ visible và được xử lý khi tới lượt nếu có thể; không coi chưa xác minh là đã hoàn thành hoặc tự động có quyền đăng.",
+        "Preview chỉ đọc, không join, không đăng, không tạo side effect. Hiển thị nhóm dự kiến, bài dự kiến, tài khoản dự kiến và các trạng thái thực sự chặn lượt. Không báo Không còn nhóm đủ điều kiện nếu thực tế chỉ thiếu cache membership. Phân biệt không có nhóm bật, đã hết vòng, không có bài, không có tài khoản hợp lệ, đang chờ xử lý, đang bị hạn chế.",
+        "Bắt đầu lấy số nhóm đã cấu hình theo priority, hoặc danh sách ngoại lệ người dùng chọn rõ ràng. Chỉ xử lý nhóm thuộc lượt hiện tại, không bắt quét 346 nhóm hay 1730 cặp để chạy một lượt 10 nhóm. Không tự mở rộng nhóm ngoài lượt, không tự gửi vào nhóm không cho phép nội dung tương ứng.",
+        "Với mỗi nhóm trong lượt, dùng tài khoản được phân công hợp lệ, xác minh hoặc tham gia khi cần, sau đó gửi nếu được phép. Không yêu cầu duyệt lại cùng thiết lập. Không dùng kiểm tra quyền dư thừa như một rào cản UI; xử lý kết quả thực tế của Telegram, dừng khi bị từ chối hoặc chờ duyệt. Không chuyển tài khoản để vượt restriction.",
+        "Giữ post library, preset, cùng một bài/bài khác nhau, scheduler, capture và report hiện có. Nếu thiếu bài thì báo đúng thiếu bài; không tạo nội dung thay thế tự động. Tái sử dụng bài và dữ liệu trung gian theo cơ chế hiện có.",
+        "Chống đăng trùng bằng khóa nghiệp vụ vòng/nhóm và durable state; chỉ đánh dấu đã đăng sau khi nhận được kết quả gửi xác minh được. Nếu kết quả gửi không chắc chắn thì reconcile trước khi retry, không gửi lại mù. Capture hoặc report lỗi không được làm gửi lại bài.",
+        "Manual step và Bắt đầu dùng cùng orchestrator. Không block egui render thread; tránh chạy hai batch trùng nhau. Tôn trọng enabled/revocation hiện hành và không làm thao tác trên tài khoản hoặc nhóm đã tắt."
+      ]
+    },
+    "P1_cyclic_queue_list": {
+      "replace": "Bỏ Group Wheel hình tròn và hai khung trống/thông báo lặp. Thay bằng một danh sách tuần hoàn (Cyclic Queue) làm vùng vận hành chính.",
+      "layout": {
+        "header": "Vòng đăng bài, đã đăng / tổng, thanh tiến độ ngang; dùng dữ liệu thật",
+        "command_strip": "Giữ số nhóm mỗi lượt, Lịch sử, Xem trước, Bắt đầu cao khoảng 36–44 px logical; không nút khổng lồ",
+        "list": "Chiếm vùng trống bên dưới; virtual scrolling egui, chiều cao responsive, không tràn ngang/dọc",
+        "manual_steps": "Thu gọn mặc định, vùng cuộn riêng nếu mở",
+        "inspector": "Giữ bên phải, không sao chép toàn bộ danh sách hoặc các thao tác đã có ở vùng chính"
+      },
+      "row_fields": ["STT/thứ tự ưu tiên", "avatar nhóm nếu có", "@username hoặc tên thật", "trạng thái vòng", "tài khoản dự kiến cho nhóm sắp tới hoặc tài khoản thực tế đã đăng", "thời gian gửi nếu đã đăng", "Mở bài", "Xem ảnh", "Lịch sử"],
+      "visual_states": {
+        "posted": "xanh lá, tên tài khoản thực tế và giờ đăng",
+        "next": "viền vàng, đánh dấu Lượt tiếp theo",
+        "running": "xanh dương, bước hiện tại",
+        "pending": "xám, chưa đến lượt",
+        "failed_or_blocked": "đỏ hoặc vàng kèm nguyên nhân cụ thể",
+        "disabled": "xám tối, vẫn nhìn thấy khi lọc Tất cả"
+      },
+      "requirements": [
+        "Một dòng tương ứng một nhóm thật, không tạo một dòng cho từng account. Hiện toàn bộ nhóm kể cả chưa tham gia, đã đăng, lỗi và đã tắt. Mặc định thứ tự priority persisted trong SQLite, không xáo ngẫu nhiên.",
+        "Dùng list virtualized, hỗ trợ tìm @username/tên, bộ lọc Tất cả/Tiếp theo/Chưa đăng/Đã đăng/Lỗi/Đã tắt. Tự cuộn tới vị trí tiếp theo khi vào màn hình hoặc sau hoàn thành lượt; không giật scroll khi người dùng đang xem lịch sử. Không cố render toàn bộ hàng không nhìn thấy.",
+        "Kéo thả đổi priority theo cơ chế hiện có; giữ priority và history khi lọc hoặc đổi display sort. Nếu hỗ trợ chọn nhóm ngoại lệ thì hành động phải rõ, không bắt chọn lại nhóm trong luồng thường ngày. Không reset vòng do reorder/enable/disable.",
+        "Thanh tiến độ dùng số nhóm thực tế đã đăng thành công, không dùng số kiểm tra membership hoặc ảnh đã chụp. Hiển thị mẫu số nhất quán cho vòng; nhóm tắt/lỗi được ghi riêng, không coi thành công. Hết vòng mới lưu kết quả vòng và tiến hành vòng tiếp theo theo chính sách đã cấu hình, không tự phát sinh đăng lặp ngoài lịch.",
+        "Không tạo wheel SVG, biểu đồ tròn hoặc vạch cho hàng trăm nhóm. Chữ đọc được, tên nhóm một dòng, dòng phụ tài khoản/giờ nếu cần. Nút nhanh nhỏ gọn có tooltip. Không hiển thị URL dài trong row."
+      ]
+    },
+    "P1_business_history": {
+      "goal": "Biết chính xác ai đăng ở nhóm nào, lúc nào, mở đúng bài và xem bằng chứng ngay trên dòng nhóm đã đăng.",
+      "required_persisted_fields": ["typed peer ID", "username/tên nhóm tại thời điểm gửi", "account ID", "tên tài khoản tại thời điểm gửi", "tham chiếu avatar nếu có", "cycle ID", "run ID", "post preset/version hoặc tham chiếu nội dung đã gửi", "confirmed Message ID hoặc danh sách ID nếu album", "verified message link nếu Telegram hỗ trợ", "sent timestamp và timezone", "capture artifact references", "report status/reference", "stage errors và retry records"],
+      "requirements": [
+        "Dùng dữ liệu receipt/lịch sử đã có trước khi thêm schema. Lưu bổ sung nếu thực sự thiếu, migration bảo toàn dữ liệu. Không ghi API hash, session, invite token hoặc bí mật vào log. Nội dung bài lưu theo chính sách dữ liệu hiện có.",
+        "Dòng đã đăng hiện tên tài khoản thực tế, không lấy tài khoản dự kiến của lượt mới; thời gian gửi thực tế; nút Mở bài, Xem ảnh, Lịch sử. Nút không có dữ liệu phải disabled kèm lý do, không giả link/ảnh.",
+        "Mở bài dùng đúng link tin nhắn từ receipt, ưu tiên instance profile đúng nếu điều hướng đã được xác minh. Public message link dùng username + message ID hợp lệ, private link chỉ khi Telegram hỗ trợ và tài khoản có quyền. Không đoán link cho basic group hoặc topic không xác minh. Không mở nhầm tài khoản mặc định rồi báo thành công.",
+        "Xem ảnh mở artifact thực đã lưu; Lịch sử xem các lượt của nhóm qua các vòng, gồm tài khoản, thời gian, bài đã gửi và trạng thái từng bước. Không cần mở terminal để xem nghiệp vụ thường ngày. Có thể tái sử dụng Inspector/history panel hiện tại, không tạo module mới.",
+        "Sang vòng mới chỉ đổi trạng thái vòng; không xóa lịch sử gửi, không ghi đè receipt cũ. Nhóm đổi username, tài khoản đổi tên, merge alias hoặc reorder không làm mất khả năng truy vết.",
+        "Phân biệt log nghiệp vụ với log kỹ thuật. Log kỹ thuật ở panel nhật ký hiện có, lỗi gốc đã redact, có run/stage/attempt; không dump token hay nội dung nhạy cảm. Lỗi capture/report không thay đổi trạng thái đã đăng đã xác minh."
+      ]
+    },
+    "P1_regression_and_release": {
+      "preserve": ["Umbriel Floating/Scrolling", "CLI arrange-windows", "auto-arrange cold-start fix của 2.3.2", "Windows backend", "Telegram instance reuse", "native capture/grim", "post library", "report account riêng", "scheduler", "manual step", "existing data paths"],
+      "requirements": [
+        "Không sửa compositor hoặc redesign tổng thể. Kiểm tra hồi quy auto-arrange từ cold start; nếu tái hiện thì ghi lỗi gốc và sửa tại luồng readiness hiện có, không đổi thuật toán Scrolling đang chạy tốt. Không restart Telegram để xếp lại.",
+        "Tận dụng Cargo cache. Nếu worker hoặc schema thay đổi thì phát hành update package tương thích gồm các file thực sự thay đổi, không chỉ binary. Không đóng gói lại Python runtime nếu không thay đổi dependency. Giữ đường dẫn cài và symlink hiện tại.",
+        "Backup database nhất quán trước migration và backup binary/worker; kiểm thử upgrade 2.3.2 → 2.3.3, rollback tương thích schema bằng backup. Không xóa session/config/history. Không overwrite source Telegram profile.",
+        "SHA256SUMS tạo sau khi artifact hoàn tất, kiểm tra checksum, version, doctor và tương thích worker. Release notes phân biệt test giả lập, test local thật, test chưa làm. Không tự động phát hành nếu nghiệp vụ P0 chưa được kiểm chứng; nếu thiếu môi trường/tài khoản thử, ghi rõ blocker và cung cấp bản thử nghiệm có nhãn."
+      ]
+    }
+  },
+  "acceptance_tests": [
+    {"id": "T01", "scenario": "Fixture từ lỗi thật: 1730 cặp snapshot authorized=0 và có 1730 permission rows tương ứng", "expected": "Không kẹt vì snapshot cũ; reconcile quyền hợp lệ hiện tại, không nâng quyền trái phép, giữ cooldown và trạng thái cũ; không gọi Telegram thật trên fixture."},
+    {"id": "T02", "scenario": "Import lại @abc, https://t.me/abc, t.me/ABC và alias đã xác minh cùng peer", "expected": "Một group row, giữ priority/history; UI @abc, không URL dài."},
+    {"id": "T03", "scenario": "Nhóm chưa join, cache membership trống, có tài khoản/bài và phạm vi hợp lệ", "expected": "Nhóm hiện trong queue và preview; preview không thực hiện join/send. Bắt đầu xử lý membership rồi gửi nếu Telegram cho phép."},
+    {"id": "T04", "scenario": "Fixture 346 nhóm, lượt 10 nhóm", "expected": "Chỉ xử lý nhóm cần thiết trong lượt; không bắt chạy đồng bộ toàn bộ 1730 cặp. Kiểm tra bằng mock call count, không mass join thật để test."},
+    {"id": "T05", "scenario": "Tham gia nhóm độc lập; đã là thành viên, pending approval, disabled, restricted", "expected": "Bỏ qua hoặc giữ trạng thái phù hợp; không gửi bài, không rejoin/pending request trùng, không thao tác ngoài phạm vi."},
+    {"id": "T06", "scenario": "FloodWait và restart/migration", "expected": "Giữ cooldown; không né qua tài khoản khác; hiển thị lỗi cụ thể và chỉ tiếp tục khi được phép."},
+    {"id": "T07", "scenario": "Gửi thành công rồi capture/report lỗi hoặc app crash", "expected": "Receipt được lưu, không gửi lại bài khi retry capture/report, reconcile kết quả chưa chắc chắn."},
+    {"id": "T08", "scenario": "Danh sách nhiều nhóm với done/next/pending/error/disabled", "expected": "Virtual scrolling, lọc/tìm, tên @username đọc được, tài khoản thật và giờ gửi; mở bài/ảnh/lịch sử đúng bản ghi; không wheel hình tròn hay Đồng bộ nhóm."},
+    {"id": "T09", "scenario": "Đổi vòng, reorder, import trùng, đổi username", "expected": "Lịch sử bền vững, tiến độ không reset ngoài chính sách vòng, chống trùng theo Peer ID."},
+    {"id": "T10", "scenario": "Kiểm tra GUI ở kích thước cửa sổ thực tế và màn hình hẹp", "expected": "Nút Bắt đầu vừa phải, danh sách tận dụng vùng trống, không overflow, điều khiển từng bước thu gọn, không thủ tục lặp; có screenshot thật."},
+    {"id": "T11", "scenario": "Test tích hợp với một nhóm thử nghiệm do người dùng quản lý/cho phép và một tài khoản thử, sau đó kiểm tra log", "expected": "Join nếu cần, gửi đúng một bài thử đã cho phép, receipt đúng, mở đúng bài. Capture/report kiểm tra riêng nếu bật. Không thử bằng hàng trăm nhóm công khai."},
+    {"id": "T12", "scenario": "Upgrade và regression launcher/arrange/capture", "expected": "Data cũ không mất; CLI và GUI hoạt động; test thực tế trên Umbriel nếu có, nếu chưa có ghi rõ chưa xác minh."}
+  ],
+  "definition_of_done": [
+    "Không còn nút Đồng bộ nhóm hoặc nút thay tên nhưng cùng chức năng quét bắt buộc.",
+    "Không có xác nhận lặp lại cho cùng phạm vi đã cấp quyền; vẫn giữ yêu cầu kỹ thuật và quyền thực tế của Telegram.",
+    "Nhóm chưa tham gia không biến mất khỏi queue; Bắt đầu không phụ thuộc đồng bộ toàn bộ.",
+    "Join và gửi trong phạm vi hợp lệ được kiểm thử thực tế hoặc ghi rõ blocker, không coi unit test là bằng chứng nghiệp vụ production.",
+    "Danh sách tuần hoàn thay wheel tròn, @username ngắn gọn, tên tài khoản đã đăng, giờ đăng, link bài, ảnh và lịch sử hiện đúng.",
+    "Không giả success, không đăng trùng, không mất database/session/history, không reset hạn chế Telegram.",
+    "Không thêm chức năng ngoài scope. Báo cáo file thay đổi, migration, test results, blocker và artifact checksum; không tuyên bố hoàn thành nếu thiếu nghiệm thu."
+  ]
+}

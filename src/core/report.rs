@@ -505,15 +505,26 @@ pub struct Published {
     pub sent: DateTime<Utc>,
     pub post: String,
     pub group: String,
+    pub account: String,
+    pub peer: i64,
     pub link: String,
     pub run: i64,
     pub image: String,
+    pub stage: String,
 }
 
 const PUBLICATIONS: &str = "SELECT r.intent,r.sent,
     coalesce(json_extract(v.data,'$.title'),'Bài đã đăng'),
-    coalesce(nullif(g.title,''),CAST(i.peer AS TEXT)),r.link,i.run,coalesce(c.path,'')
-    FROM publish_results r JOIN publish_intents i ON i.id=r.intent
+    coalesce((SELECT json_extract(entry.value,'$.group') FROM json_each(b.plan,'$.entries') entry
+                WHERE json_extract(entry.value,'$.peer')=i.peer LIMIT 1),g.title,''),
+    r.link,i.run,coalesce(c.path,''),coalesce(g.input,''),i.peer,
+    coalesce((SELECT json_extract(entry.value,'$.account_title') FROM json_each(b.plan,'$.entries') entry
+                WHERE json_extract(entry.value,'$.peer')=i.peer LIMIT 1),''),
+    coalesce(c.status,''),coalesce((SELECT status FROM reports WHERE run=i.run ORDER BY id DESC LIMIT 1),''),
+    coalesce((SELECT 'Lần thử '||s.attempts||': '||s.detail FROM publish_stage s
+          JOIN json_each(b.plan,'$.entries') entry ON s.permission=json_extract(entry.value,'$.permission')
+          WHERE s.run=i.run AND json_extract(entry.value,'$.peer')=i.peer LIMIT 1),'')
+    FROM publish_results r JOIN publish_intents i ON i.id=r.intent JOIN runs b ON b.id=i.run
     JOIN post_versions v ON v.id=i.version LEFT JOIN groups g ON g.peer=i.peer LEFT JOIN captures c ON r.intent=c.intent";
 
 fn published_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Published> {
@@ -527,10 +538,35 @@ fn published_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Published> {
             )
         })?,
         post: row.get(2)?,
-        group: row.get(3)?,
+        group: {
+            let label: String = row.get(3)?;
+            if label.starts_with('@') && !label.contains('/') {
+                label
+            } else {
+                crate::core::group_label(&row.get::<_, String>(7)?, &label)
+            }
+        },
         link: row.get(4)?,
         run: row.get(5)?,
         image: row.get(6)?,
+        peer: row.get(8)?,
+        account: row.get(9)?,
+        stage: {
+            let image: String = row.get(10)?;
+            let report: String = row.get(11)?;
+            let retry: String = row.get(12)?;
+            let mut stages = Vec::new();
+            if !image.is_empty() {
+                stages.push(format!("Ảnh: {image}"));
+            }
+            if !report.is_empty() {
+                stages.push(format!("Báo cáo: {report}"));
+            }
+            if !retry.is_empty() {
+                stages.push(retry);
+            }
+            stages.join(" · ")
+        },
     })
 }
 
@@ -547,6 +583,16 @@ pub fn publications(
     day: Option<chrono::NaiveDate>,
     run: Option<i64>,
 ) -> Result<Vec<Published>> {
+    publications_for_peer(db, config, day, run, None)
+}
+
+pub fn publications_for_peer(
+    db: &Connection,
+    config: &Config,
+    day: Option<chrono::NaiveDate>,
+    run: Option<i64>,
+    peer: Option<i64>,
+) -> Result<Vec<Published>> {
     let offset = config.local(Utc::now());
     let date_range = day.map(|day| {
         let local = |d: chrono::NaiveDate| {
@@ -560,11 +606,12 @@ pub fn publications(
     let statement = format!(
         "{PUBLICATIONS} WHERE (?1 IS NULL OR i.run=?1)
         AND (?2 IS NULL OR unixepoch(r.sent)>=?2) AND (?3 IS NULL OR unixepoch(r.sent)<?3)
+        AND (?4 IS NULL OR i.peer=?4)
         ORDER BY r.intent DESC LIMIT 250"
     );
     let mut query = db.prepare(&statement)?;
     Ok(query
-        .query_map(params![run, lower, upper], published_row)?
+        .query_map(params![run, lower, upper, peer], published_row)?
         .collect::<rusqlite::Result<_>>()?)
 }
 

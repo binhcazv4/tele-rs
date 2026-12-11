@@ -50,6 +50,7 @@ impl std::fmt::Display for Rejection {
             "connection" => "Worker không kết nối được Telegram",
             "update_unavailable" => "Hiện không lấy được bản phát hành GitHub",
             "worker_error" => "Worker gặp lỗi ngoài dự kiến",
+            "not_member" => "Tài khoản chưa tham gia nhóm",
             "restricted" => "Telegram từ chối quyền truy cập hoặc xuất bản",
             "invalid" => "Telegram không chấp nhận giá trị yêu cầu",
             _ => self.code.as_str(),

@@ -1,5 +1,12 @@
 # Nhật ký thay đổi BG_PR3A
 
+## 2.3.3
+
+- Bỏ luồng Đồng bộ nhóm và duyệt lại lượt đăng. Tham gia nhóm và Bắt đầu sử dụng các quyền tương ứng đã lưu.
+- Hàng đợi hiện cả nhóm chưa tham gia. Khi chạy, kiểm tra thành viên và quyền gửi trong đúng phạm vi lượt.
+- Danh sách vòng cuộn theo nhóm. Giữ tên tài khoản, thời điểm gửi, link và ảnh từ biên nhận.
+- Schema 7 lưu tác vụ thành viên cũ, thời hạn chờ Telegram và chi tiết thử lại. Sao lưu SQLite v6 trước khi nâng cấp.
+
 ## 2.3.2
 
 - Auto-arrange chờ hai snapshot cửa sổ ổn định và tiếp tục khi IPC Umbriel tạm lỗi trong lúc mở nguội.

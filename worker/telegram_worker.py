@@ -1,5 +1,6 @@
 """JSON Lines bridge. Telegram exceptions are converted to stable codes."""
 import asyncio
+from datetime import datetime
 from contextlib import closing
 import hashlib
 import json
@@ -296,12 +297,30 @@ class Service:
             return await self.membership(client, link, peer, False)
         return {"peer": peer, "title": entity.title, "state": "joined" if joined else "not_joined"}
 
-    async def target(self, client, peer, media=False, document=False):
-        from telethon import types
-        entity = await client.get_entity(peer)
-        if not isinstance(entity, (types.Channel, types.Chat)) or getattr(entity, "broadcast", False) or getattr(entity, "left", False):
+    async def target(self, client, peer, media=False, document=False, link=None):
+        from telethon import errors, functions, types, utils
+        try:
+            entity = await client.get_entity(peer)
+        except ValueError:
+            if not link:
+                raise
+            tail = link.removeprefix("https://t.me/")
+            if tail.startswith("+"):
+                invite = await client(functions.messages.CheckChatInviteRequest(tail[1:]))
+                if not isinstance(invite, types.ChatInviteAlready):
+                    raise WorkerError("not_member")
+                entity = invite.chat
+            else:
+                entity = await client.get_entity(tail)
+        if (not isinstance(entity, (types.Channel, types.Chat)) or getattr(entity, "broadcast", False)
+                or utils.get_peer_id(entity) != peer):
             raise ValueError()
-        permissions = await client.get_permissions(entity, "me")
+        if getattr(entity, "left", False):
+            raise WorkerError("not_member")
+        try:
+            permissions = await client.get_permissions(entity, "me")
+        except errors.UserNotParticipantError:
+            raise WorkerError("not_member") from None
         if permissions.is_creator or permissions.is_admin:
             return entity
         rights = [getattr(entity, "default_banned_rights", None), getattr(permissions.participant, "banned_rights", None)]
@@ -416,7 +435,7 @@ class Service:
                             return {"messages": matches}
             return {"messages": []}
         media = req["media"]
-        entity = await self.target(client, req["peer"], bool(media), req.get("document", False))
+        entity = await self.target(client, req["peer"], bool(media), req.get("document", False), req.get("group_link"))
         if utils.get_peer_id(entity) != req["peer"]:
             raise ValueError()
         if media:
@@ -435,7 +454,9 @@ class Service:
         header = getattr(message, "reply_to", None)
         topic = (getattr(header, "reply_to_top_id", None) or getattr(header, "reply_to_msg_id", None)
                  if getattr(header, "forum_topic", False) else None)
-        return {"message": message.id, "messages": [m.id for m in messages], "link": link, "topic": topic}
+        sent = getattr(message, "date", None)
+        return {"message": message.id, "messages": [m.id for m in messages], "link": link, "topic": topic,
+                "sent": sent.isoformat() if isinstance(sent, datetime) else None}
 
 
 async def main():

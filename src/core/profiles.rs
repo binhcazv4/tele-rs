@@ -189,6 +189,21 @@ pub fn normalize(link: &str) -> Result<String> {
     ))
 }
 
+/// A public locator is displayable. Invite tokens must stay out of labels.
+pub fn group_label(input: &str, title: &str) -> String {
+    if let Some(name) = input.strip_prefix("https://t.me/")
+        && !name.is_empty()
+        && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+    {
+        return format!("@{name}");
+    }
+    if title.trim().is_empty() || title.contains("t.me/") || title.contains("telegram.me/") {
+        "Nhóm riêng · chưa xác định tên".into()
+    } else {
+        title.to_owned()
+    }
+}
+
 pub fn import_link(
     db: &Connection,
     worker: Option<&mut dyn Telegram>,

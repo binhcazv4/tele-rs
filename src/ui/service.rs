@@ -22,11 +22,10 @@ pub enum Task {
     Backup(PathBuf),
     ImportGroups(String),
     ImportGroupsFile(PathBuf),
-    SyncGroups,
+    JoinGroups,
     Start,
     Reconcile(i64, i64),
     Preview,
-    Approve(core::daily::Review),
     Scan(PathBuf),
     ConfigChanged,
     HistoryExport(PathBuf, Vec<report::Published>),
@@ -99,7 +98,7 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                 continue;
             }
             let desktop_task = matches!(task, Some(Task::Desktop(..) | Task::ManageDesktop(..)));
-            let membership_task = matches!(task, Some(Task::SyncGroups));
+            let membership_task = matches!(task, Some(Task::JoinGroups));
             let result = (|| -> Result<Option<Reply>> {
                 if let Some(Task::Backup(folder)) = &task {
                     let path =
@@ -176,12 +175,6 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                     Some(Task::Preview) => {
                         return Ok(Some(Reply::Preview(core::daily::review(&mut db, &config)?)));
                     }
-                    Some(Task::Approve(review)) => {
-                        core::daily::approve(&mut db, &config, review)?;
-                        return Ok(Some(Reply::Message(
-                            "Đã duyệt phạm vi chạy hằng ngày".into(),
-                        )));
-                    }
                     Some(Task::ImportGroups(_) | Task::ImportGroupsFile(_)) => {
                         let text = match &task {
                             Some(Task::ImportGroups(text)) => text.clone(),
@@ -232,7 +225,7 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                     // The lock covers both session files and persisted in-flight state.
                     if !matches!(
                         task,
-                        Some(Task::Test | Task::TestReport(..) | Task::SyncGroups)
+                        Some(Task::Test | Task::TestReport(..) | Task::JoinGroups)
                     ) {
                         database::recover(&mut db)?;
                     }
@@ -257,7 +250,7 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                         "Đã xác thực Telegram ID {}",
                         core::verify(&db, worker, &path)?
                     ),
-                    Some(Task::SyncGroups) => {
+                    Some(Task::JoinGroups) => {
                         core::membership::run(&mut db, worker, || context.request_repaint())?;
                         return Ok(None);
                     }
@@ -315,7 +308,6 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                         Task::Backup(_)
                         | Task::Scan(_)
                         | Task::Preview
-                        | Task::Approve(..)
                         | Task::ImportGroups(..)
                         | Task::ImportGroupsFile(..)
                         | Task::ConfigChanged

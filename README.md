@@ -47,7 +47,7 @@ Chỉ định executable của virtualenv qua `BG_PR3A_PYTHON` nếu chạy từ
 ## Xuất bản
 
 1. Tại **Tài khoản**, nhập thư mục cha chứa mỗi profile trong một thư mục con riêng. Mỗi profile đăng bài cần một tệp Telethon `.session` đã xác thực. Chọn **Kiểm tra phiên** để xác nhận danh tính qua Telegram. Phiên gốc được đọc ở chế độ chỉ đọc khi tạo bản SQLite riêng cho worker. Tạo phiên Telethon thủ công bằng quy trình xác thực Telethon nếu profile chỉ có `tdata`. App không chuyển đổi `tdata` hay đọc `2FA.txt`.
-2. Dán hoặc nhập danh sách trong **Nhóm**. Duyệt phạm vi tham gia cho các tài khoản và nhóm đang bật rồi bấm **Đồng bộ nhóm**. Để cấp quyền đăng, chọn tài khoản đại diện và nhóm, nhập bằng chứng và phạm vi rồi xác nhận riêng.
+2. Dán hoặc nhập danh sách trong **Nhóm**. Lưu quyền tham gia một lần cho phạm vi bạn được phép. Khi cần, bấm **Tham gia nhóm**. Để cấp quyền đăng, chọn tài khoản đại diện và nhóm, nhập bằng chứng và phạm vi rồi lưu riêng.
 3. Trong **Kho bài**, lưu bài mới hoặc import TXT, CSV với cột `title,content,preset`, hoặc JSON là mảng các đối tượng bài. TXT tạo một mục văn bản cho mỗi dòng có nội dung. Sửa preset ngay ở mục mở rộng. Nhập biến trong bảng. JSON vẫn có trong mục Nâng cao, ví dụ
 
    ```json
@@ -58,7 +58,7 @@ Chỉ định executable của virtualenv qua `BG_PR3A_PYTHON` nếu chạy từ
    ```
 
    Biến tích hợp gồm `{{title}}` và `{{content}}`. Chọn media qua trình chọn tệp, kéo thả hoặc dán ảnh từ clipboard. App kiểm tra lại fingerprint của media trước khi gửi.
-4. Chọn preset, số nhóm tối đa và chế độ bài tại **Thiết lập lượt**. Bấm **Xem trước**, kiểm tra danh tính, đích, phạm vi, nội dung, URL và media, rồi bấm **Duyệt thiết lập**. Những ngày sau bấm **Bắt đầu**. Khi thêm quyền mới vào hàng đợi hoặc tăng giới hạn đã duyệt, xem trước và duyệt phạm vi mới. Có thể tạm dừng, tiếp tục hoặc dừng các tác vụ chưa gửi.
+4. Chọn preset, số nhóm tối đa và chế độ bài. **Xem trước** hiển thị dự kiến. **Bắt đầu** chốt các nhóm đang bật có quyền đăng, kiểm tra thành viên trong lượt và chỉ tham gia nếu cặp đó có quyền đã lưu.
 5. Nếu Telegram báo FloodWait, công cụ ghi thời điểm hết hạn chờ và không đổi tài khoản. Trạng thái `uncertain` cho biết có thể Telegram đã nhận yêu cầu; công cụ giữ nguyên hàng đợi và không tự gửi lại. Với bài văn bản, mở **Lịch sử → Cần đối soát** và nhập ID của tin để kiểm tra tác giả, nội dung và thời điểm với Telegram. Bài có media vẫn giữ trạng thái cần đối soát. Bài đã dùng hoặc đang giữ để đối soát không quay lại kho chưa dùng.
 6. Mục **Lịch chạy** lưu lịch theo múi giờ IANA, một lần, hằng ngày hoặc theo thứ ISO, với nhiều khung giờ. Chọn **Lưu và duyệt lịch** để chốt nhóm có quyền, cấu hình phân bổ và nguyên tắc mở vòng mới. Khi bị thu hồi quyền, cấu hình khác phạm vi duyệt hoặc hết bài, lịch tạm dừng. GUI kiểm tra lịch khi mở. Bật `worker.background_enabled` và chạy `bg_pr3a daemon` nếu muốn chạy nền riêng. Tùy chọn **Chạy bù** chọn khung gần nhất.
 
@@ -120,7 +120,7 @@ Mục **Bố cục cửa sổ** trong Inspector tài khoản cho phép chọn pr
 | `status`, `doctor` | Trạng thái dữ liệu và chẩn đoán runtime |
 | `preview > plan.json` | Xuất bản xem trước JSON, không gọi Telegram |
 | `approve plan.json --confirm` | Duyệt kế hoạch sau khi đối chiếu lại với dữ liệu hiện tại |
-| `start` | Chuẩn bị và chạy theo phạm vi đã lưu khi duyệt trong GUI |
+| `start` | Chuẩn bị và chạy theo các quyền đã lưu |
 | `start --approved-run 12` | Chạy đúng lượt đã duyệt |
 | `reconcile 1 123` | Đối soát bài văn bản intent 1 với tin Telegram 123 |
 | `pause`, `resume`, `stop` | Điều khiển lượt đang chạy |
@@ -134,13 +134,11 @@ Mục **Bố cục cửa sổ** trong Inspector tài khoản cho phép chọn pr
 
 `state.db` giữ lịch sử và dữ liệu nghiệp vụ. `sessions/` chứa khóa truy cập Telegram, cần giữ ở thư mục dữ liệu cá nhân. `cache/`, `logs/`, `screenshots/` và `reports/` không nằm trong source. Không chia sẻ thư mục dữ liệu thật hoặc bản sao session. Log ứng dụng ghi tên sự kiện cố định, không ghi payload IPC, QR, mật khẩu hay link mời.
 
-## Nhập và đồng bộ nhóm
+## Nhập, tham gia và đăng bài
 
-**Dán danh sách**, **Nhập TXT** và thanh nhập nhóm chỉ lưu những liên kết bạn cung cấp. Nhập lại cập nhật số liệu trùng và giữ các thiết lập nhóm đang có.
+**Dán danh sách**, **Nhập TXT** và thanh nhập nhóm chỉ lưu liên kết. **Tham gia nhóm** dùng các cặp đã lưu quyền tham gia và đang bật. **Bắt đầu** chỉ kiểm tra nhóm trong lượt đã chốt. Chờ duyệt, quyền tham gia và quyền đăng được xử lý riêng.
 
-**Đồng bộ nhóm** kiểm tra các tài khoản publisher đã xác thực đang bật với các nhóm đang bật. Mở mục cặp chưa có quyền để xem và xác nhận phạm vi tham gia một lần. Cặp chưa duyệt chỉ được kiểm tra. Quyền đăng bài vẫn nằm ở phần quyền đăng của nhóm. Khi Telegram yêu cầu chờ hoặc kết quả tham gia chưa rõ, BG_PR3A giữ tiến độ và kiểm tra lại trên server trước khi cân nhắc thao tác tiếp theo.
-
-Hotfix v2.3.2 gồm binary và `worker/telegram_worker.py` cùng phiên bản. Dùng lại Python, vendor và thư mục dữ liệu của bản đã cài. Khi mở dữ liệu v2.3.1, ứng dụng tạo `state-before-schema-6-v5.db` trước khi nâng schema. Nếu cần quay lại, đóng app, giữ một bản sao dữ liệu hiện tại rồi khôi phục bộ binary/worker cũ và SQLite v5 đã sao lưu. Bản sao v5 phản ánh thời điểm trước nâng cấp.
+V2.3.3 cần cập nhật cả binary và `worker/telegram_worker.py`. Giữ Python runtime, vendor và dữ liệu hiện có. Khi mở dữ liệu v2.3.2, ứng dụng tạo `state-before-schema-7-v6.db`. Để quay lại, đóng app, lưu bản sao dữ liệu mới và khôi phục binary, worker cũ cùng bản SQLite v6. Các tác vụ thành viên cũ được lưu dưới trạng thái đã đóng. Thời hạn FloodWait tiếp tục có hiệu lực.
 
 ## Umbriel trên Linux
 

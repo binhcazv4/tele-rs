@@ -25,6 +25,8 @@ pub struct Plan {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Entry {
     pub peer: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<i64>,
     pub group: String,
     pub account: i64,
     pub account_title: String,
@@ -60,7 +62,7 @@ pub fn lock(root: &Path) -> Result<File> {
 }
 pub fn scope(db: &Connection) -> Result<Vec<i64>> {
     let mut stmt=db.prepare("SELECT p.id FROM group_permissions p JOIN groups g ON g.id=p.group_id JOIN accounts a ON a.id=p.account
-        WHERE p.active=1 AND g.enabled=1 AND g.membership='member' AND a.ready=1 AND a.enabled=1 ORDER BY p.id")?;
+        WHERE p.active=1 AND g.enabled=1 AND a.ready=1 AND a.enabled=1 AND NOT EXISTS(SELECT 1 FROM report_identity WHERE account=a.id) ORDER BY p.id")?;
     Ok(stmt
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?)
@@ -103,11 +105,11 @@ fn preview_for(
     for group in db::groups(db)? {
         let excluded = if !group.enabled {
             "Đã tắt"
-        } else if group.membership != "member" {
-            "Tài khoản chưa tham gia hoặc đang chờ duyệt"
         } else if group.account.is_none() {
             "Chưa xác nhận quyền đăng"
-        } else if db::used_in_cycle(db, cycle, group.peer.unwrap_or_default())? {
+        } else if group.peer.is_some()
+            && db::used_in_cycle(db, cycle, group.peer.unwrap_or_default())?
+        {
             "Đã có kết quả hoặc cần đối soát trong vòng này"
         } else if result.entries.len() >= config.campaign.groups_per_run {
             "Ngoài giới hạn lượt"
@@ -115,22 +117,27 @@ fn preview_for(
             ""
         };
         if !excluded.is_empty() {
-            result.excluded.push((group.title, excluded.into()));
+            result.excluded.push((
+                super::group_label(&group.input, &group.title),
+                excluded.into(),
+            ));
             continue;
         }
-        let permitted=db.query_row("SELECT a.id,a.title,p.id,p.scope FROM group_permissions p JOIN accounts a ON a.id=p.account WHERE p.group_id=? AND p.active=1 AND a.ready=1 AND a.enabled=1",
+        let permitted=db.query_row("SELECT a.id,a.title,p.id,p.scope FROM group_permissions p JOIN accounts a ON a.id=p.account WHERE p.group_id=? AND p.active=1 AND a.ready=1 AND a.enabled=1 AND NOT EXISTS(SELECT 1 FROM report_identity WHERE account=a.id)",
             [group.id],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?))).optional()?;
         let Some((account, account_title, permission, scope)) = permitted else {
-            result
-                .excluded
-                .push((group.title, "Tài khoản chưa sẵn sàng".into()));
+            result.excluded.push((
+                super::group_label(&group.input, &group.title),
+                "Tài khoản chưa sẵn sàng".into(),
+            ));
             continue;
         };
         if next.is_none() || config.campaign.mode == Mode::DifferentPostPerGroup {
             let Some(row) = posts.next()? else {
-                result
-                    .excluded
-                    .push((group.title, "Hết bài chưa sử dụng".into()));
+                result.excluded.push((
+                    super::group_label(&group.input, &group.title),
+                    "Hết bài chưa sử dụng".into(),
+                ));
                 continue;
             };
             let post: PostData = serde_json::from_str(&row.get::<_, String>(1)?)?;
@@ -144,8 +151,9 @@ fn preview_for(
         }
         let (version, post, rendered, hashes) = next.as_ref().unwrap();
         result.entries.push(Entry {
-            peer: group.peer.ok_or("Thiếu ID nhóm")?,
-            group: group.title,
+            peer: group.peer.unwrap_or(0),
+            group_id: Some(group.id),
+            group: super::group_label(&group.input, &group.title),
             account,
             account_title,
             permission,
@@ -231,7 +239,10 @@ fn execute(
     run: i64,
     plan: &Plan,
 ) -> Result<&'static str> {
-    for entry in &plan.entries {
+    let mut working = plan.clone();
+    let mut incomplete = false;
+    for index in 0..working.entries.len() {
+        let mut entry = working.entries[index].clone();
         if db.query_row("SELECT EXISTS(SELECT 1 FROM publish_intents WHERE run=? AND peer=? AND state='confirmed')",
             params![run,entry.peer],|r|r.get::<_,bool>(0))? { continue; }
         if blocked(db)? {
@@ -251,18 +262,107 @@ fn execute(
         if media_hashes(&entry.rendered)? != entry.hashes {
             return Err("Media đã thay đổi sau khi duyệt".into());
         }
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let source=tx.query_row("SELECT a.source FROM group_permissions p JOIN accounts a ON a.id=p.account JOIN groups g ON g.id=p.group_id
-            JOIN runs r ON r.id=? WHERE p.id=? AND p.active=1 AND a.id=? AND a.ready=1 AND g.peer=? AND g.membership='member'
-            AND r.control='go' AND NOT EXISTS(SELECT 1 FROM report_identity WHERE account=a.id)",
-            params![run,entry.permission,entry.account,entry.peer],|r|r.get::<_,String>(0)).optional()?;
-        let Some(source) = source else {
-            return Ok("blocked");
+        let permission_check = "SELECT a.source,g.id,g.peer,g.input,g.title,
+            COALESCE((SELECT state='joined' AND checked>=unixepoch()-600 FROM group_memberships m WHERE m.account=a.id AND m.group_id=g.id),
+                g.membership='member' AND NOT EXISTS(SELECT 1 FROM group_memberships m WHERE m.group_id=g.id))
+            FROM group_permissions p JOIN accounts a ON a.id=p.account JOIN groups g ON g.id=p.group_id JOIN runs r ON r.id=?1
+            WHERE p.id=?2 AND p.active=1 AND p.account=?3 AND a.ready=1 AND a.enabled=1 AND g.enabled=1
+            AND (?4=0 OR g.peer=?4) AND (?5 IS NULL OR g.id=?5) AND r.control='go'
+            AND NOT EXISTS(SELECT 1 FROM report_identity WHERE account=a.id)";
+        type Route = (String, i64, Option<i64>, String, String, bool);
+        let route = |db: &Connection, entry: &Entry| -> Result<Option<Route>> {
+            Ok(db
+                .query_row(
+                    permission_check,
+                    params![
+                        run,
+                        entry.permission,
+                        entry.account,
+                        entry.peer,
+                        entry.group_id
+                    ],
+                    |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                        ))
+                    },
+                )
+                .optional()?)
         };
+        let Some((_, group, peer, input, _, cached)) = route(db, &entry)? else {
+            stage(
+                db,
+                run,
+                entry.permission,
+                "Nhóm, tài khoản hoặc quyền đăng đã đổi",
+            )?;
+            incomplete = true;
+            continue;
+        };
+        if !cached || peer.is_none() {
+            let status = super::membership::attempt(
+                db,
+                worker,
+                entry.account,
+                &input,
+                None,
+                Some(entry.permission),
+            )?;
+            if !matches!(status, "joined" | "already_joined") {
+                stage(db, run, entry.permission, super::membership::label(status))?;
+                let _ = log(
+                    root,
+                    config,
+                    Utc::now(),
+                    "warn",
+                    "membership",
+                    Some(run),
+                    status,
+                );
+                if matches!(status, "rate_limited" | "join_limit" | "transient") {
+                    return Ok("blocked");
+                }
+                incomplete = true;
+                continue;
+            }
+        }
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let Some((source, current_group, Some(peer), input, title, _)) = route(&tx, &entry)? else {
+            stage(
+                &tx,
+                run,
+                entry.permission,
+                "Nhóm hoặc quyền đã đổi trong lúc kiểm tra",
+            )?;
+            tx.commit()?;
+            incomplete = true;
+            continue;
+        };
+        if group != current_group {
+            return Ok("blocked");
+        }
+        if entry.peer == 0 {
+            entry.peer = peer;
+            entry.group_id = Some(group);
+            entry.group = super::group_label(&input, &title);
+            working.entries[index] = entry.clone();
+            tx.execute(
+                "UPDATE runs SET plan=?2 WHERE id=?1",
+                params![run, serde_json::to_string(&working)?],
+            )?;
+        }
         let known_unsent:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM publish_intents WHERE run=? AND cycle=? AND peer=? AND state='failed')",
             params![run,plan.cycle,entry.peer],|r|r.get(0))?;
         if !known_unsent && db::used_in_cycle(&tx, plan.cycle, entry.peer)? {
-            return Ok("blocked");
+            stage(&tx, run, entry.permission, "Nhóm đã có kết quả trong vòng")?;
+            tx.commit()?;
+            incomplete = true;
+            continue;
         }
         let used:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM publish_intents i JOIN post_versions original ON original.id=i.version
             WHERE original.post=(SELECT post FROM post_versions WHERE id=?) AND i.run!=? AND i.state!='cancelled')",
@@ -279,18 +379,19 @@ fn execute(
             |r| r.get(0),
         )?;
         tx.commit()?;
-        let reply=worker.call(json!({"op":"publish","source":source,"peer":entry.peer,"account":entry.account,"html":entry.rendered.html,"media":entry.rendered.media}));
+        let reply=worker.call(json!({"op":"publish","source":source,"peer":entry.peer,"account":entry.account,"group_link":input,"html":entry.rendered.html,"media":entry.rendered.media}));
         match reply {
             Ok(info) if info["message"].as_i64().is_some_and(|n| n > 0) => {
                 let tx = db.transaction()?;
                 tx.execute(
-                    "INSERT INTO publish_results(intent,message,sent,link,topic) VALUES (?,?,?,?,?)",
+                    "INSERT INTO publish_results(intent,message,sent,link,topic,messages) VALUES (?,?,?,?,?,?)",
                     params![
                         intent,
                         info["message"].as_i64(),
-                        Utc::now().to_rfc3339(),
+                        info["sent"].as_str().and_then(|sent| sent.parse::<DateTime<Utc>>().ok()).unwrap_or_else(Utc::now).to_rfc3339(),
                         info["link"].as_str().unwrap_or(""),
-                        info["topic"].as_i64()
+                        info["topic"].as_i64(),
+                        serde_json::to_string(&info["messages"].as_array().cloned().unwrap_or_else(|| vec![info["message"].clone()]))?
                     ],
                 )?;
                 tx.execute(
@@ -315,7 +416,7 @@ fn execute(
                     if err.downcast_ref::<Rejection>().is_some_and(|x| {
                         matches!(
                             x.code.as_str(),
-                            "flood_wait" | "restricted" | "invalid" | "dependency"
+                            "flood_wait" | "restricted" | "invalid" | "dependency" | "not_member"
                         )
                     }) {
                         state = "failed";
@@ -325,6 +426,20 @@ fn execute(
                     "UPDATE publish_intents SET state=? WHERE id=?",
                     params![state, intent],
                 )?;
+                if error
+                    .as_ref()
+                    .err()
+                    .and_then(|e| e.downcast_ref::<Rejection>())
+                    .is_some_and(|e| e.code == "not_member")
+                {
+                    super::membership::set_membership(db, entry.account, group, "not_joined")?;
+                }
+                let detail = error
+                    .as_ref()
+                    .err()
+                    .and_then(|e| e.downcast_ref::<Rejection>())
+                    .map_or("Chưa rõ kết quả gửi".into(), ToString::to_string);
+                stage(db, run, entry.permission, &detail)?;
                 let _ = log(
                     root,
                     config,
@@ -338,7 +453,16 @@ fn execute(
             }
         }
     }
-    Ok("completed")
+    Ok(if incomplete { "partial" } else { "completed" })
+}
+
+fn stage(db: &Connection, run: i64, permission: i64, detail: &str) -> Result<()> {
+    db.execute(
+        "INSERT INTO publish_stage(run,permission,detail) VALUES (?1,?2,?3)
+        ON CONFLICT(run,permission) DO UPDATE SET detail=excluded.detail,attempts=attempts+1",
+        params![run, permission, detail],
+    )?;
+    Ok(())
 }
 
 pub fn uncertain_publications(db: &Connection) -> Result<Vec<(i64, i64, i64)>> {

@@ -8,12 +8,19 @@ use chrono::Utc;
 use eframe::egui::{self, Color32, RichText};
 use rusqlite::{Connection, OptionalExtension};
 
+#[derive(Clone)]
 struct QueueRow {
+    id: i64,
+    peer: Option<i64>,
     account: String,
     group: String,
-    post: String,
-    state: String,
+    title: String,
+    avatar: String,
+    state: &'static str,
+    detail: String,
     evidence: String,
+    intent: Option<i64>,
+    has_link: bool,
 }
 
 #[derive(Default)]
@@ -26,16 +33,14 @@ pub(super) struct Dashboard {
     queued: i64,
     last: String,
     blocker: Option<(usize, &'static str)>,
-    shown_run: Option<i64>,
+    cycle: i64,
+    last_run_id: Option<i64>,
     rows: Vec<QueueRow>,
 }
 
 impl Dashboard {
     pub(super) fn next_schedule(&self) -> &str {
         &self.next
-    }
-    pub(super) fn queue_size(&self) -> usize {
-        self.queued.max(0) as usize
     }
     pub(super) fn load(db: &Connection, cfg: &Config) -> Result<Self> {
         let count = |sql: &str| -> Result<i64> { Ok(db.query_row(sql, [], |r| r.get(0))?) };
@@ -45,10 +50,10 @@ impl Dashboard {
         let groups = count("SELECT count(*) FROM groups")?;
         let eligible = core::scope(db)?.len() as i64;
         let done = count(
-            "SELECT count(*) FROM group_permissions p JOIN groups g ON g.id=p.group_id JOIN accounts a ON a.id=p.account JOIN publish_intents i ON i.peer=g.peer WHERE p.active=1 AND g.enabled=1 AND g.membership='member' AND a.ready=1 AND a.enabled=1 AND i.cycle=(SELECT MAX(id) FROM cycles) AND i.state='confirmed'",
+            "SELECT count(*) FROM publish_intents WHERE cycle=(SELECT MAX(id) FROM cycles) AND state='confirmed'",
         )?;
         let available = count(
-            "SELECT count(*) FROM group_permissions p JOIN groups g ON g.id=p.group_id JOIN accounts a ON a.id=p.account WHERE p.active=1 AND g.enabled=1 AND g.membership='member' AND a.ready=1 AND a.enabled=1 AND NOT EXISTS(SELECT 1 FROM publish_intents i WHERE i.peer=g.peer AND i.cycle=(SELECT MAX(id) FROM cycles) AND i.state!='cancelled')",
+            "SELECT count(*) FROM group_permissions p JOIN groups g ON g.id=p.group_id JOIN accounts a ON a.id=p.account WHERE p.active=1 AND g.enabled=1 AND a.ready=1 AND a.enabled=1 AND NOT EXISTS(SELECT 1 FROM report_identity ri WHERE ri.account=a.id) AND NOT EXISTS(SELECT 1 FROM publish_intents i WHERE i.peer=g.peer AND i.cycle=(SELECT MAX(id) FROM cycles) AND i.state!='cancelled')",
         )?;
         let posts = count("SELECT count(*) FROM posts")?;
         let unused = count(
@@ -84,7 +89,7 @@ impl Dashboard {
         cards[1] = metric(
             groups,
             done,
-            eligible,
+            done + available,
             format!("{done} đã đăng · {available} còn chờ trong vòng"),
         );
         cards[2] = metric(
@@ -121,16 +126,14 @@ impl Dashboard {
         )? > 0
         {
             Some((8, "Có bài đăng cần đối soát"))
+        } else if count("SELECT count(*) FROM groups WHERE enabled=1")? == 0 {
+            Some((1, "Chưa có nhóm đang bật"))
+        } else if eligible == 0 {
+            Some((1, "Chưa có quyền đăng cho nhóm và tài khoản đang bật"))
         } else if available == 0 {
-            Some((1, "Không còn nhóm đủ điều kiện trong vòng"))
+            Some((1, "Các nhóm được phép đã có kết quả trong vòng"))
         } else if selected_posts == 0 {
             Some((2, "Preset đã chọn hết bài chưa dùng"))
-        } else if cfg.report.enabled
-            && (core::report::identity(db)?.is_none() || core::report::target(db)?.is_none())
-        {
-            Some((7, "Cần xác thực tài khoản và nhóm nhận báo cáo"))
-        } else if !core::daily::scope_approved(db, cfg)? {
-            Some((5, "Cần xem trước và duyệt phạm vi"))
         } else {
             None
         };
@@ -142,42 +145,103 @@ impl Dashboard {
         } else {
             selected_posts
         };
-        let shown_run = last
-            .as_ref()
-            .filter(|(_, state, _)| {
-                matches!(
-                    state.as_str(),
-                    "running" | "partial" | "completed" | "interrupted" | "stopped" | "failed"
-                )
-            })
-            .map(|(id, _, _)| *id);
-        let mut rows = Vec::new();
-        if let Some(id) = shown_run {
-            let (plan, _) = db::plan(db, id)?;
-            let mut details = db.prepare("SELECT i.state, coalesce(c.path,'') FROM publish_intents i LEFT JOIN captures c ON c.intent=i.id WHERE i.run=? AND i.peer=?")?;
+        let cycle = db::current_cycle(db)?;
+        let mut upcoming = std::collections::HashMap::new();
+        if let Ok(plan) = core::preview_dashboard(db, cfg, Utc::now()) {
             for entry in plan.entries {
-                let (state, evidence) = details
-                    .query_row([id, entry.peer], |row| Ok((row.get(0)?, row.get(1)?)))
-                    .optional()?
-                    .unwrap_or_else(|| ("pending".into(), String::new()));
-                rows.push(QueueRow {
-                    account: entry.account_title,
-                    group: entry.group,
-                    post: entry.post,
-                    state,
-                    evidence,
-                });
+                if let Some(id) = entry.group_id {
+                    upcoming.insert(id, entry);
+                }
             }
-        } else if let Ok(queue) = core::preview_dashboard(db, cfg, Utc::now()) {
-            for entry in queue.entries {
-                rows.push(QueueRow {
-                    account: entry.account_title,
-                    group: entry.group,
-                    post: entry.post,
-                    state: "pending".into(),
-                    evidence: String::new(),
-                });
-            }
+        }
+        let current_run = last.as_ref().map(|row| row.0);
+        let running_ids = if running {
+            current_run
+                .and_then(|id| db::plan(db, id).ok())
+                .map(|(plan, _)| {
+                    plan.entries
+                        .into_iter()
+                        .filter_map(|entry| entry.group_id)
+                        .collect::<std::collections::HashSet<_>>()
+                })
+                .unwrap_or_default()
+        } else {
+            Default::default()
+        };
+        let mut receipts = db.prepare("SELECT i.id,r.sent,r.link,coalesce(c.path,''),i.cycle,
+            coalesce((SELECT json_extract(e.value,'$.account_title') FROM json_each(b.plan,'$.entries') e
+                        WHERE json_extract(e.value,'$.peer')=i.peer LIMIT 1),'')
+            FROM publish_intents i JOIN publish_results r ON r.intent=i.id JOIN runs b ON b.id=i.run
+            LEFT JOIN captures c ON c.intent=i.id AND c.status IN ('verified_manual','verified_desktop','receipt')
+            WHERE i.peer=? AND i.state='confirmed' ORDER BY i.cycle DESC,i.id DESC LIMIT 1")?;
+        let mut errors = db.prepare("SELECT s.detail FROM publish_stage s JOIN runs b ON b.id=s.run
+            JOIN group_permissions p ON p.id=s.permission WHERE p.group_id=? AND b.cycle=? ORDER BY s.run DESC LIMIT 1")?;
+        let mut rows = Vec::new();
+        for g in db::groups(db)? {
+            let receipt = receipts
+                .query_row([g.peer], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, i64>(4)?,
+                        row.get::<_, String>(5)?,
+                    ))
+                })
+                .optional()?;
+            let posted = receipt.as_ref().is_some_and(|r| r.4 == cycle);
+            let problem: Option<String> =
+                errors.query_row([g.id, cycle], |r| r.get(0)).optional()?;
+            let failed = problem.is_some()
+                || matches!(g.state.as_deref(), Some("failed" | "uncertain" | "blocked"));
+            let state = if !g.enabled {
+                "disabled"
+            } else if posted {
+                "posted"
+            } else if running_ids.contains(&g.id) {
+                "running"
+            } else if failed {
+                "error"
+            } else if upcoming.contains_key(&g.id) {
+                "next"
+            } else {
+                "pending"
+            };
+            let (account, detail) = if posted {
+                let r = receipt.as_ref().unwrap();
+                let sent =
+                    r.1.parse::<chrono::DateTime<Utc>>()
+                        .ok()
+                        .map(|time| cfg.local(time).format("%d/%m %H:%M").to_string())
+                        .unwrap_or_default();
+                (r.5.clone(), sent)
+            } else if let Some(problem) = problem {
+                (
+                    upcoming
+                        .get(&g.id)
+                        .map(|e| e.account_title.clone())
+                        .unwrap_or_default(),
+                    problem,
+                )
+            } else if let Some(entry) = upcoming.get(&g.id) {
+                (entry.account_title.clone(), entry.post.clone())
+            } else {
+                (String::new(), String::new())
+            };
+            rows.push(QueueRow {
+                id: g.id,
+                peer: g.peer,
+                account,
+                group: core::group_label(&g.input, &g.title),
+                title: g.title,
+                avatar: g.avatar,
+                state,
+                detail,
+                evidence: receipt.as_ref().map(|r| r.3.clone()).unwrap_or_default(),
+                intent: receipt.as_ref().map(|r| r.0),
+                has_link: receipt.is_some_and(|r| !r.2.is_empty()),
+            });
         }
         Ok(Self {
             cards,
@@ -192,7 +256,8 @@ impl Dashboard {
                 .map(|(id, state, _)| format!("Lượt {id} · {}", super::local_state(&state)))
                 .unwrap_or_default(),
             blocker,
-            shown_run,
+            cycle,
+            last_run_id: current_run,
             rows,
         })
     }
@@ -379,7 +444,13 @@ impl App {
                 if pinned {
                     egui::TopBottomPanel::bottom("compact-run-actions").show_inside(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
-                            self.run_actions(ui, 112.);
+                            self.run_actions(ui, 102.);
+                            super::components::stepper(
+                                ui,
+                                &mut self.cfg.campaign.groups_per_run,
+                                1,
+                                10_000,
+                            );
                             if ui.button("Xem trước").clicked() {
                                 self.preview();
                             }
@@ -392,7 +463,13 @@ impl App {
                 egui::ScrollArea::vertical()
                     .auto_shrink(false)
                     .show(ui, |ui| {
-                        self.command_center(ui, pinned);
+                        if pinned {
+                            ui.collapsing("Tùy chọn lượt và điều khiển", |ui| {
+                                self.command_center(ui, true)
+                            });
+                        } else {
+                            self.command_center(ui, false);
+                        }
                         self.work_area(ui);
                     });
             });
@@ -400,73 +477,243 @@ impl App {
 
     fn work_area(&mut self, ui: &mut egui::Ui) {
         bento::frame(false, bento::ACCENT).show(ui, |ui| {
-            ui.set_min_width((ui.available_width() - 4.).max(0.));
             ui.horizontal_wrapped(|ui| {
-                ui.heading(if let Some(run) = self.metrics.shown_run {
-                    format!("Lượt #{run}")
-                } else {
-                    "Hàng đợi sắp tới".into()
-                });
-                ui.label(format!("{} mục", self.metrics.rows.len()));
-                if ui.small_button("Đối soát và lịch sử").clicked() {
-                    self.select(8);
+                ui.heading(format!("Vòng đăng bài {}", self.metrics.cycle));
+                let status = &self.metrics.cards[1];
+                ui.label(format!(
+                    "{}/{} đã đăng",
+                    status.count_of, status.denominator
+                ));
+                if status.denominator > 0 {
+                    ui.add(
+                        egui::ProgressBar::new(status.count_of as f32 / status.denominator as f32)
+                            .desired_width(ui.available_width().min(140.))
+                            .desired_height(5.)
+                            .fill(bento::COLORS[1]),
+                    );
                 }
             });
-            if self.metrics.rows.is_empty() {
-                super::components::empty(
-                    ui,
-                    self.metrics
-                        .blocker
-                        .map_or("Chưa có mục trong hàng đợi.", |(_, message)| {
-                            message
-                        }),
-                );
-            }
-            let columns = ui.available_width() > 640.;
-            if columns && !self.metrics.rows.is_empty() {
-                ui.separator();
-                ui.columns(4, |cells| {
-                    for (ui, title) in
-                        cells
-                            .iter_mut()
-                            .zip(["Nhóm", "Tài khoản", "Bài", "Trạng thái"])
-                    {
-                        ui.label(RichText::new(title).small().color(bento::MUTED));
-                    }
-                });
-            }
-            for index in 0..self.metrics.rows.len() {
-                let row = &self.metrics.rows[index];
-                let evidence = row.evidence.clone();
-                let group = format!("{:02}  {}", index + 1, row.group);
-                let account = row.account.clone();
-                let post = row.post.clone();
-                let state = super::local_state(&row.state).to_owned();
-                ui.separator();
-                if columns {
-                    ui.columns(4, |cells| {
-                        cells[0].add(egui::Label::new(RichText::new(group).strong()).truncate());
-                        cells[1].add(egui::Label::new(account).truncate());
-                        cells[2].add(egui::Label::new(post).truncate());
-                        cells[3].horizontal(|ui| {
-                            if !evidence.is_empty() {
-                                self.avatar(ui, &evidence);
+            let filters = [
+                (0, "Tất cả"),
+                (1, "Tiếp theo"),
+                (2, "Chưa đăng"),
+                (3, "Đã đăng"),
+                (5, "Lỗi"),
+                (4, "Đã tắt"),
+            ];
+            if ui.available_width() < 510. {
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.query)
+                            .desired_width((ui.available_width() - 104.).max(60.))
+                            .hint_text("Tìm @username hoặc tên nhóm"),
+                    );
+                    egui::ComboBox::from_id_salt("queue-filter")
+                        .width(88.)
+                        .selected_text(
+                            filters
+                                .iter()
+                                .find(|(id, _)| *id == self.filter)
+                                .map_or("Tất cả", |(_, label)| *label),
+                        )
+                        .show_ui(ui, |ui| {
+                            for (id, label) in filters {
+                                ui.selectable_value(&mut self.filter, id, label);
                             }
-                            ui.label(state);
                         });
-                    });
-                } else {
-                    ui.horizontal_wrapped(|ui| {
-                        if !evidence.is_empty() {
-                            self.avatar(ui, &evidence);
+                });
+            } else {
+                super::components::input(ui, &mut self.query, "Tìm @username hoặc tên nhóm");
+                super::components::segmented(ui, &mut self.filter, &filters);
+            }
+            let query = self.query.to_lowercase();
+            let mut indices: Vec<_> = self
+                .metrics
+                .rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| {
+                    (row.group.to_lowercase().contains(&query)
+                        || row.title.to_lowercase().contains(&query))
+                        && match self.filter {
+                            1 => matches!(row.state, "next" | "running"),
+                            2 => row.state != "posted",
+                            3 => row.state == "posted",
+                            4 => row.state == "disabled",
+                            5 => row.state == "error",
+                            _ => true,
                         }
-                        ui.label(RichText::new(group).strong());
-                        ui.label(format!("{account} · {post}"));
-                        ui.label(state);
-                    });
+                })
+                .map(|(i, _)| i)
+                .collect();
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut self.reverse, "Tên A–Z");
+                self.list_actions(
+                    ui,
+                    db::List::Groups,
+                    query.is_empty() && self.filter == 0 && !self.reverse,
+                );
+            });
+            if self.reverse {
+                indices.sort_by_key(|index| self.metrics.rows[*index].group.to_lowercase());
+            }
+            let order: Vec<_> = indices.iter().map(|&i| self.metrics.rows[i].id).collect();
+            let reorder = query.is_empty() && self.filter == 0 && !self.reverse;
+            let height = (ui.ctx().screen_rect().bottom() - ui.cursor().top() - 52.).max(115.);
+            let row_height = if ui.available_width() > 540. {
+                46.
+            } else {
+                65.
+            };
+            let next = indices
+                .iter()
+                .position(|index| self.metrics.rows[*index].state == "next");
+            let key = (
+                self.metrics.cycle,
+                self.metrics.last_run_id,
+                self.metrics.running,
+            );
+            let mut list = egui::ScrollArea::vertical()
+                .id_salt("cyclic-queue")
+                .max_height(height);
+            if reorder
+                && self.node != Some(8)
+                && self.queue_scroll != Some(key)
+                && !self.metrics.running
+            {
+                self.queue_scroll = Some(key);
+                if let Some(next) = next {
+                    list = list.vertical_scroll_offset(
+                        next as f32 * (row_height + ui.spacing().item_spacing.y),
+                    );
                 }
             }
+            if indices.is_empty() {
+                ui.label("Không có nhóm khớp bộ lọc.");
+            }
+            list.show_rows(ui, row_height, indices.len(), |ui, range| {
+                for &index in &indices[range] {
+                    let row = self.metrics.rows[index].clone();
+                    let (label, color) = match row.state {
+                        "next" => ("Lượt tiếp theo", bento::COLORS[4]),
+                        "running" => ("Đang chạy", bento::COLORS[0]),
+                        "posted" => ("Đã đăng", bento::COLORS[1]),
+                        "error" => ("Cần xử lý", Color32::LIGHT_RED),
+                        "disabled" => ("Đã tắt", Color32::from_gray(100)),
+                        _ => ("Chưa đến lượt", bento::MUTED),
+                    };
+                    let width = (ui.available_width() - 14.).max(0.);
+                    let result = egui::Frame::new()
+                        .corner_radius(4.)
+                        .stroke(egui::Stroke::new(
+                            1.,
+                            if row.state == "next" {
+                                color
+                            } else {
+                                bento::BORDER
+                            },
+                        ))
+                        .inner_margin(egui::Margin::symmetric(6, 3))
+                        .show(ui, |ui| {
+                            ui.set_min_size(egui::vec2(width, row_height - 8.));
+                            ui.horizontal(|ui| {
+                                self.row_handle(ui, db::List::Groups, row.id, index, reorder);
+                                if !row.avatar.is_empty() {
+                                    self.avatar(ui, &row.avatar);
+                                }
+                                ui.vertical(|ui| {
+                                    let width = (ui.available_width()
+                                        - if row.intent.is_some() && row_height < 50. {
+                                            178.
+                                        } else {
+                                            7.
+                                        })
+                                    .max(60.);
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(width, 28.),
+                                        egui::Layout::top_down(egui::Align::Min),
+                                        |ui| {
+                                            ui.set_min_width(width);
+                                            ui.set_max_width(width);
+                                            if ui
+                                                .add(
+                                                    egui::Label::new(
+                                                        RichText::new(&row.group).strong(),
+                                                    )
+                                                    .truncate()
+                                                    .sense(egui::Sense::click()),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.select_row(
+                                                    ui,
+                                                    db::List::Groups,
+                                                    &order,
+                                                    row.id,
+                                                );
+                                                self.open_group_details(row.id);
+                                            }
+                                            let detail =
+                                                [label, row.account.as_str(), row.detail.as_str()]
+                                                    .into_iter()
+                                                    .filter(|text| !text.is_empty())
+                                                    .collect::<Vec<_>>()
+                                                    .join(" · ");
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&detail).small().color(color),
+                                                )
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(detail);
+                                        },
+                                    );
+                                });
+                                if row_height < 50. && row.intent.is_some() {
+                                    self.queue_receipt_actions(ui, &row);
+                                }
+                            });
+                            if row_height >= 50. && row.intent.is_some() {
+                                ui.horizontal(|ui| self.queue_receipt_actions(ui, &row));
+                            }
+                        })
+                        .response;
+                    self.drop_row(ui, &result, db::List::Groups, row.id, reorder);
+                }
+            });
         });
+    }
+
+    fn queue_receipt_actions(&mut self, ui: &mut egui::Ui, row: &QueueRow) {
+        if ui
+            .add_enabled(row.has_link, egui::Button::new("Mở bài").small())
+            .on_disabled_hover_text("Telegram chưa cung cấp link bài này")
+            .clicked()
+            && let Some(intent) = row.intent
+        {
+            self.task(super::Task::PublicationCapture(intent, false));
+        }
+        if ui
+            .add_enabled(
+                !row.evidence.is_empty() && std::path::Path::new(&row.evidence).is_file(),
+                egui::Button::new("Xem ảnh").small(),
+            )
+            .on_disabled_hover_text("Chưa có tệp ảnh đã lưu")
+            .clicked()
+        {
+            self.outcome(
+                crate::platform::open(std::path::Path::new(&row.evidence)),
+                "Đã mở ảnh",
+            );
+        }
+        if ui.small_button("Lịch sử").clicked() {
+            self.history_peer = row.peer;
+            self.history_day.clear();
+            self.history_run.clear();
+            self.log_search.clear();
+            self.selected_report = None;
+            self.select(8);
+        }
     }
 
     fn run_actions(&mut self, ui: &mut egui::Ui, width: f32) {
@@ -521,19 +768,6 @@ impl App {
                     ui.label(RichText::new(status).small().color(bento::ACCENT));
                 });
             });
-            let group = &self.metrics.cards[1];
-            if group.denominator > 0 {
-                ui.add(
-                    egui::ProgressBar::new(group.count_of as f32 / group.denominator as f32)
-                        .fill(bento::COLORS[1])
-                        .desired_height(4.)
-                        .desired_width(ui.available_width()),
-                )
-                .on_hover_text(format!(
-                    "{}/{} nhóm đã hoàn thành trong vòng",
-                    group.count_of, group.denominator
-                ));
-            }
             ui.horizontal_wrapped(|ui| {
                 let slot = if ui.available_width() >= 455. && !self.metrics.running {
                     ((ui.available_width() - 3. * ui.spacing().item_spacing.x) / 4.).floor()
@@ -713,39 +947,6 @@ impl App {
                                 });
                             }
                         });
-                });
-            egui::CollapsingHeader::new("Thiết lập lần đầu")
-                .default_open(false)
-                .show(ui, |ui| {
-                    for (ready, module, label) in [
-                        (self.cfg.telegram.api_configured(), 0, "API Telegram"),
-                        (self.metrics.cards[0].count_of > 0, 0, "Xác thực profile"),
-                        (
-                            self.metrics.cards[1].denominator > 0,
-                            1,
-                            "Nhóm và quyền đăng",
-                        ),
-                        (self.metrics.cards[2].count > 0, 2, "Kho bài và preset"),
-                        (
-                            self.metrics.blocker.is_none(),
-                            5,
-                            "Xem trước và duyệt phạm vi",
-                        ),
-                    ] {
-                        if ui
-                            .small_button(format!("{} {label}", if ready { "✓" } else { "○" }))
-                            .clicked()
-                        {
-                            if module == 5 {
-                                self.preview();
-                            } else {
-                                self.select(module);
-                            }
-                            if module == 0 && !self.cfg.telegram.api_configured() {
-                                self.api_open = true;
-                            }
-                        }
-                    }
                 });
         });
     }

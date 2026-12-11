@@ -136,7 +136,7 @@ pub fn latest(db: &Connection) -> Result<Option<Job>> {
         count(CASE WHEN p.state!='queued' THEN 1 END),
         count(CASE WHEN p.state IN ('joined','already_joined') THEN 1 END),
         count(CASE WHEN p.state IN ('pending_approval','uncertain') THEN 1 END),
-        count(CASE WHEN p.state IN ('error','inaccessible','unresolved','not_authorized') THEN 1 END),
+        count(CASE WHEN p.state IN ('error','conflict','invalid','restricted','inaccessible','unresolved','not_authorized') THEN 1 END),
         j.blocked_until,count(CASE WHEN p.state IN ('skipped','already_joined') THEN 1 END)
         FROM membership_jobs j LEFT JOIN membership_pairs p ON p.job=j.id
         GROUP BY j.id ORDER BY j.id DESC LIMIT 1",[],|r| Ok(Job {
@@ -146,7 +146,7 @@ pub fn latest(db: &Connection) -> Result<Option<Job>> {
 
 pub fn control(db: &Connection, job: i64, state: &str) -> Result<()> {
     if !matches!(state, "paused" | "cancelled") {
-        return Err("Điều khiển đồng bộ không hợp lệ".into());
+        return Err("Điều khiển tham gia không hợp lệ".into());
     }
     db.execute("UPDATE membership_jobs SET state=?2 WHERE id=?1 AND state IN ('paused','running','rate_limited')",params![job,state])?;
     Ok(())
@@ -173,10 +173,16 @@ fn begin(db: &mut Connection) -> Result<i64> {
     tx.execute("INSERT INTO membership_jobs(state) VALUES ('running')", [])?;
     let job = tx.last_insert_rowid();
     let count = tx.execute(&format!("INSERT INTO membership_pairs(job,account,input,authorized)
-        SELECT ?1,a.id,g.input,EXISTS(SELECT 1 FROM group_join_permissions p WHERE p.account=a.id AND p.input=g.input) FROM accounts a CROSS JOIN groups g JOIN group_aliases l ON l.input=g.input
-        WHERE a.id IN ({ACCOUNTS}) AND g.enabled=1"),[job])?;
+        SELECT ?1,p.account,p.input,1 FROM group_join_permissions p JOIN group_aliases l ON l.input=p.input
+        JOIN groups g ON g.id=l.group_id AND g.input=p.input
+        LEFT JOIN group_memberships m ON m.account=p.account AND m.group_id=g.id
+        WHERE p.account IN ({ACCOUNTS}) AND g.enabled=1 AND (m.state IS NULL OR m.state!='joined')
+        ORDER BY g.sort_order IS NULL,g.sort_order,g.id,p.account"),[job])?;
     if count == 0 {
-        return Err("Cần tài khoản publisher đủ điều kiện và nhóm đang bật".into());
+        tx.execute(
+            "UPDATE membership_jobs SET state='complete' WHERE id=?",
+            [job],
+        )?;
     }
     tx.commit()?;
     Ok(job)
@@ -192,7 +198,7 @@ fn eligible(db: &Connection, account: i64, input: &str) -> Result<Option<PairTar
         .optional()?)
 }
 
-fn set_membership(db: &Connection, account: i64, group: i64, state: &str) -> Result<()> {
+pub(super) fn set_membership(db: &Connection, account: i64, group: i64, state: &str) -> Result<()> {
     db.execute(
         "INSERT INTO group_memberships VALUES (?1,?2,?3,?4)
         ON CONFLICT(account,group_id) DO UPDATE SET state=excluded.state,checked=excluded.checked",
@@ -309,167 +315,149 @@ fn process(
         if !running(db)? {
             return Ok(());
         }
-        let next = db.query_row("SELECT account,input,authorized FROM membership_pairs WHERE job=? AND state='queued' ORDER BY rowid LIMIT 1",
-            [job], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,bool>(2)?))).optional()?;
-        let Some((account, input, approved_at_start)) = next else {
+        let next = db.query_row("SELECT account,input FROM membership_pairs WHERE job=? AND state='queued' ORDER BY rowid LIMIT 1",
+            [job], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))).optional()?;
+        let Some((account, input)) = next else {
             db.execute(
                 "UPDATE membership_jobs SET state='complete' WHERE id=? AND state='running'",
                 [job],
             )?;
             return Ok(());
         };
-        let finish = |db: &Connection, state: &str| -> Result<()> {
-            db.execute(
-                "UPDATE membership_pairs SET state=?4 WHERE job=?1 AND account=?2 AND input=?3",
-                params![job, account, input, state],
-            )?;
-            Ok(())
-        };
-        let Some((source, group, peer, true)) = eligible(db, account, &input)? else {
-            finish(db, "skipped")?;
-            continue;
-        };
-        let prior: Option<String> = db
-            .query_row(
-                "SELECT state FROM group_memberships WHERE account=? AND group_id=?",
-                params![account, group],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let check = telegram.call(json!({"op":"membership_check","source":source,"account":account,"link":input,"peer":peer}));
-        let value = match check {
-            Ok(value) => value,
-            Err(error) => {
-                let status = rejected(db, job, error.as_ref())?;
-                if status == "rate_limited" {
-                    return Ok(());
-                }
-                if status == "join_limit" {
-                    return Err(
-                        "Telegram báo tài khoản đã đạt giới hạn tham gia. Đã tạm dừng lượt".into(),
-                    );
-                }
-                let preserve = prior.as_deref().is_some_and(|state| {
-                    matches!(state, "joining" | "uncertain" | "pending_approval")
-                });
-                if status == "error" {
-                    if !preserve {
-                        set_membership(db, account, group, status)?;
-                    }
-                    return Err(
-                        "Chưa kiểm tra được thành viên. Có thể tiếp tục để kiểm tra lại".into(),
-                    );
-                }
-                if !preserve {
-                    set_membership(db, account, group, status)?;
-                }
-                finish(db, status)?;
-                refresh();
-                continue;
-            }
-        };
-        let group = match resolve(db, group, &value) {
-            Ok(group) => group,
-            Err(_) => {
-                if !prior.as_deref().is_some_and(|state| {
-                    matches!(state, "joining" | "uncertain" | "pending_approval")
-                }) {
-                    set_membership(db, account, group, "conflict")?;
-                }
-                finish(db, "error")?;
-                refresh();
-                continue;
-            }
-        };
-        let observed = value["state"].as_str().unwrap_or("error");
-        let previous: Option<String> = db
-            .query_row(
-                "SELECT state FROM group_memberships WHERE account=? AND group_id=?",
-                params![account, group],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let sticky = match previous.as_deref() {
-            Some("pending_approval") => Some("pending_approval"),
-            Some("joining" | "uncertain") => Some("uncertain"),
-            _ => None,
-        };
-        let authorized: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM group_join_permissions WHERE account=? AND input=?)",
-            params![account, input],
-            |row| row.get(0),
-        )?;
-        let state = if observed == "joined" {
-            "joined"
-        } else if let Some(state) = sticky {
-            state
-        } else if matches!(observed, "not_joined" | "unresolved") && authorized && approved_at_start
-        {
-            // Persist intent together with the final scope check. Other jobs
-            // cannot use these sessions while the execution lock is held.
-            let tx = db.unchecked_transaction()?;
-            let in_scope: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM group_join_permissions p JOIN group_aliases l ON l.input=p.input
-                JOIN groups g ON g.id=l.group_id JOIN accounts a ON a.id=p.account CROSS JOIN membership_jobs j
-                WHERE p.account=?1 AND p.input=?2 AND g.id=?3 AND g.enabled=1 AND a.enabled=1 AND a.ready=1
-                AND a.source=?4 AND j.id=?5 AND j.state='running'
-                AND NOT EXISTS(SELECT 1 FROM report_identity r WHERE r.account=a.id))",
-                params![account,input,group,source,job],|r| r.get(0))?;
-            if !in_scope {
-                tx.rollback()?;
-                if !running(db)? {
-                    return Ok(());
-                }
-                finish(db, "skipped")?;
-                continue;
-            }
-            set_membership(&tx, account, group, "joining")?;
-            tx.commit()?;
-            match telegram.call(json!({"op":"membership_join","source":source,"account":account,"link":input,"peer":value["peer"].as_i64().or(peer)})) {
-                Ok(value) => match resolve(db,group,&value) {
-                    Ok(target) => {
-                        let state = if value["state"] == "joined" {"joined"} else {"uncertain"};
-                        set_membership(db,account,target,state)?;
-                        state
-                    }
-                    Err(_) => "uncertain",
-                },
-                Err(error) => {
-                    match rejected(db,job,error.as_ref())? {
-                        "rate_limited" => { set_membership(db,account,group,"rate_limited")?; return Ok(()); }
-                        "join_limit" => {
-                            set_membership(db,account,group,"rate_limited")?;
-                            return Err("Telegram báo tài khoản đã đạt giới hạn tham gia. Đã tạm dừng lượt".into());
-                        }
-                        "pending_approval" => "pending_approval",
-                        "inaccessible" => "inaccessible",
-                        _ => "uncertain",
-                    }
-                }
-            }
-        } else if matches!(observed, "not_joined" | "unresolved") {
-            "not_authorized"
-        } else {
-            "error"
-        };
-        // Joining may have merged the placeholder into another canonical row.
-        if let Some((_, target, _, _)) = eligible(db, account, &input)? {
-            set_membership(db, account, target, state)?;
+        let state = attempt(db, telegram, account, &input, Some(job), None)?;
+        if state == "rate_limited" {
+            return Ok(());
         }
-        finish(
-            db,
-            if observed == "joined" {
-                "already_joined"
-            } else {
-                state
-            },
+        if state == "transient" || state == "join_limit" {
+            return Err(label(state).into());
+        }
+        db.execute(
+            "UPDATE membership_pairs SET state=?4 WHERE job=?1 AND account=?2 AND input=?3",
+            params![job, account, input, state],
         )?;
         refresh();
     }
 }
 
+pub(crate) fn label(state: &str) -> &'static str {
+    match state {
+        "joined" => "Đã xác nhận thành viên",
+        "already_joined" => "Đã là thành viên",
+        "pending_approval" => "Đang chờ Telegram hoặc quản trị viên duyệt",
+        "not_authorized" => "Chưa cấp quyền tham gia cho tài khoản này",
+        "invalid" => "Liên kết không hợp lệ hoặc trỏ tới người dùng/bot",
+        "inaccessible" => "Không truy cập được nhóm hoặc liên kết đã hết hạn",
+        "restricted" => "Telegram từ chối quyền của tài khoản",
+        "transient" => "Chưa kiểm tra được thành viên, có thể thử lại",
+        "unresolved" => "Telegram chưa trả định danh nhóm",
+        "rate_limited" => "Telegram yêu cầu chờ (FloodWait)",
+        "join_limit" => "Tài khoản đã đạt giới hạn tham gia của Telegram",
+        "uncertain" | "joining" => "Chưa rõ kết quả tham gia, chỉ đối chiếu lại",
+        "conflict" => "Liên kết trùng hoặc đổi peer, cần kiểm tra lại quyền đã lưu",
+        "skipped" => "Nhóm, tài khoản hoặc quyền đã đổi",
+        _ => "Chưa xác nhận thành viên",
+    }
+}
+
+pub(crate) fn attempt(
+    db: &mut Connection,
+    telegram: &mut dyn Telegram,
+    account: i64,
+    input: &str,
+    job: Option<i64>,
+    permission: Option<i64>,
+) -> Result<&'static str> {
+    let Some((source, group, peer, true)) = eligible(db, account, input)? else {
+        return Ok("skipped");
+    };
+    let previous = |db: &Connection, g| -> Result<Option<String>> {
+        Ok(db
+            .query_row(
+                "SELECT state FROM group_memberships WHERE account=? AND group_id=?",
+                params![account, g],
+                |row| row.get(0),
+            )
+            .optional()?)
+    };
+    let prior = previous(db, group)?;
+    let check = telegram.call(
+        json!({"op":"membership_check","source":source,"account":account,"link":input,"peer":peer}),
+    );
+    let value = match check {
+        Ok(value) => value,
+        Err(error) => {
+            let state = rejected(db, job, error.as_ref())?;
+            if !prior
+                .as_deref()
+                .is_some_and(|s| matches!(s, "joining" | "uncertain" | "pending_approval"))
+            {
+                set_membership(db, account, group, state)?;
+            }
+            return Ok(state);
+        }
+    };
+    let group = match resolve(db, group, &value) {
+        Ok(group) => group,
+        Err(_) => return Ok("conflict"),
+    };
+    let observed = value["state"].as_str().unwrap_or("");
+    let prior = previous(db, group)?;
+    let state = if observed == "joined" {
+        set_membership(db, account, group, "joined")?;
+        return Ok("already_joined");
+    } else if prior.as_deref() == Some("pending_approval") {
+        "pending_approval"
+    } else if prior
+        .as_deref()
+        .is_some_and(|s| matches!(s, "joining" | "uncertain"))
+    {
+        "uncertain"
+    } else if matches!(observed, "not_joined" | "unresolved") {
+        let tx = db.transaction_with_behavior(Immediate)?;
+        let allowed: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM group_join_permissions p JOIN group_aliases l ON l.input=p.input
+            JOIN groups g ON g.id=l.group_id JOIN accounts a ON a.id=p.account WHERE p.account=?1 AND p.input=?2
+            AND g.id=?3 AND g.enabled=1 AND a.enabled=1 AND a.ready=1 AND a.source=?4
+            AND NOT EXISTS(SELECT 1 FROM report_identity r WHERE r.account=a.id)
+            AND (?5 IS NULL OR EXISTS(SELECT 1 FROM membership_jobs j WHERE j.id=?5 AND state='running'))
+            AND (?6 IS NULL OR EXISTS(SELECT 1 FROM group_permissions q WHERE q.id=?6 AND q.active=1 AND q.account=a.id AND q.group_id=g.id)))",
+            params![account,input,group,source,job,permission],|r| r.get(0))?;
+        if !allowed {
+            tx.rollback()?;
+            "not_authorized"
+        } else {
+            set_membership(&tx, account, group, "joining")?;
+            tx.commit()?;
+            match telegram.call(json!({"op":"membership_join","source":source,"account":account,"link":input,"peer":value["peer"].as_i64().or(peer)})) {
+                Ok(value) => match resolve(db,group,&value) {
+                    Ok(target) if value["state"] == "joined" => {
+                        set_membership(db,account,target,"joined")?;
+                        return Ok("joined");
+                    }
+                    _ => "uncertain",
+                },
+                Err(error) => match rejected(db,job,error.as_ref())? {
+                    "pending_approval" => "pending_approval",
+                    "rate_limited" => "rate_limited",
+                    "join_limit" => "join_limit",
+                    "restricted" => "restricted",
+                    "invalid" => "invalid",
+                    "inaccessible" => "inaccessible",
+                    _ => "uncertain",
+                }
+            }
+        }
+    } else {
+        "unresolved"
+    };
+    if let Some((_, target, _, _)) = eligible(db, account, input)? {
+        set_membership(db, account, target, state)?;
+    }
+    Ok(state)
+}
+
 fn rejected(
     db: &Connection,
-    job: i64,
+    job: Option<i64>,
     error: &(dyn std::error::Error + Send + Sync + 'static),
 ) -> Result<&'static str> {
     Ok(
@@ -487,8 +475,10 @@ fn rejected(
             }
             Some(("join_limit", _)) => "join_limit",
             Some(("pending", _)) => "pending_approval",
-            Some(("invalid" | "restricted" | "inaccessible", _)) => "inaccessible",
-            _ => "error",
+            Some(("invalid", _)) => "invalid",
+            Some(("restricted", _)) => "restricted",
+            Some(("inaccessible", _)) => "inaccessible",
+            _ => "transient",
         },
     )
 }

@@ -349,7 +349,7 @@ fn publication_log_reports_only_confirmed_selected_posts_to_the_previewed_group(
         worker.calls[2]["html"]
             .as_str()
             .unwrap()
-            .contains("Nhóm thử")
+            .contains("@teamone")
     );
     Ok(())
 }
@@ -472,7 +472,7 @@ fn backup_and_restore_exclude_credentials_and_preserve_posts() -> Result<()> {
 }
 
 #[test]
-fn daily_approval_survives_restart_and_stops_scope_expansion() -> Result<()> {
+fn manual_runs_use_saved_permissions_and_recheck_enabled() -> Result<()> {
     let root = tempfile::tempdir()?;
     let mut cfg = Config::load(root.path())?;
     cfg.telegram.api_id = 123;
@@ -496,7 +496,7 @@ fn daily_approval_survives_restart_and_stops_scope_expansion() -> Result<()> {
     )?;
     let review = core::daily::review(&mut db, &cfg)?;
     assert_eq!(review.plan.entries[0].peer, -22);
-    assert!(core::daily::prepare(&mut db, &cfg).is_err());
+    assert!(core::daily::prepare(&mut db, &cfg).is_ok());
     cfg.campaign.groups_per_run = 2;
     assert!(core::daily::approve(&mut db, &cfg, &review).is_err());
     cfg.campaign.groups_per_run = 1;
@@ -511,22 +511,17 @@ fn daily_approval_survives_restart_and_stops_scope_expansion() -> Result<()> {
     assert!(core::daily::scope_approved(&db, &cfg)?);
     let _lock = core::lock(root.path())?;
     let first = core::daily::prepare(&mut db, &cfg)?;
-    // A change to the list applies to a new plan. A permission revocation
-    // remains immediate and is tested separately.
     db::List::Groups.enable(&mut db, &[2], false)?;
     let mut telegram = Mock::default();
-    telegram
-        .replies
-        .push_back(Ok(json!({"message":123,"link":"https://t.me/teamtwo/123"})));
     core::run(root.path(), &mut db, &cfg, &mut telegram, first)?;
-    assert_eq!(telegram.calls[0]["peer"], -22);
+    assert!(telegram.calls.is_empty());
     let second = core::daily::prepare(&mut db, &cfg)?;
     assert_eq!(db::plan(&db, second)?.0.entries[0].peer, -21);
     db::authorize(&mut db, 1, 31, "Thông báo nội bộ đã duyệt")?;
     assert!(core::daily::scope_approved(&db, &cfg)?);
     db::authorize(&mut db, 1, 31, "Phạm vi mới")?;
     assert!(!core::daily::scope_approved(&db, &cfg)?);
-    assert!(core::daily::prepare(&mut db, &cfg).is_err());
+    assert!(core::daily::prepare(&mut db, &cfg).is_ok());
     Ok(())
 }
 
@@ -777,6 +772,123 @@ fn layouts_reflow_and_validate_custom_geometry() -> Result<()> {
             }]
         )
         .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn start_checks_and_joins_only_the_ten_planned_unresolved_groups() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut cfg = Config::load(root.path())?;
+    cfg.telegram.api_id = 123;
+    cfg.telegram.api_hash = "0123456789abcdef0123456789abcdef".into();
+    cfg.posts.default_preset = "plain".into();
+    cfg.capture.enabled = false;
+    cfg.campaign.mode = core::Mode::SamePost;
+    cfg.campaign.groups_per_run = 10;
+    let mut db = fixture(root.path())?;
+    db.execute("DELETE FROM group_permissions", [])?;
+    db.execute("DELETE FROM groups", [])?;
+    let list = (0..346)
+        .map(|index| format!("@fixture{index:03}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    core::membership::import(&mut db, &list)?;
+    let scope = core::membership::scope(&db)?;
+    core::membership::approve(&mut db, &scope)?;
+    let ids = db::groups(&db)?
+        .into_iter()
+        .map(|group| group.id)
+        .collect::<Vec<_>>();
+    for id in ids {
+        db::authorize(&mut db, id, 31, "Fixture permission for the test")?;
+    }
+    let preview = core::preview_daily(&db, &cfg, Utc::now())?;
+    assert_eq!(preview.entries.len(), 10);
+    assert!(preview.entries.iter().all(|entry| entry.peer == 0));
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM membership_jobs", [], |row| row
+            .get::<_, i64>(0))?,
+        0
+    );
+    let run = core::workflow::prepare(&mut db, &cfg)?;
+    let mut telegram = Mock::default();
+    for index in 0..10 {
+        let peer = -1001 - index;
+        telegram
+            .replies
+            .push_back(Ok(json!({"state":"not_joined","peer":peer})));
+        telegram
+            .replies
+            .push_back(Ok(json!({"state":"joined","peer":peer})));
+        telegram.replies.push_back(Ok(json!({"message":index+10,"messages":[index+10],"link":format!("https://t.me/fixture{index:03}/{}",index+10),"sent":"2026-12-10T10:20:30Z"})));
+    }
+    let state = core::workflow::advance(root.path(), &mut db, &cfg, &mut telegram, run, None)?;
+    assert_eq!(state[1].state, "complete");
+    for (index, calls) in telegram.calls.chunks_exact(3).enumerate() {
+        assert_eq!(calls[0]["link"], format!("https://t.me/fixture{index:03}"));
+        assert_eq!(calls[1]["op"], "membership_join");
+        assert_eq!(calls[2]["op"], "publish");
+    }
+    assert_eq!(telegram.calls.len(), 30);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM publish_results", [], |r| r
+            .get::<_, i64>(0))?,
+        10
+    );
+    assert!(
+        db::plan(&db, run)?
+            .0
+            .entries
+            .iter()
+            .all(|entry| entry.peer < 0)
+    );
+    assert_eq!(
+        report::publications(&db, &cfg, None, Some(run))?[0].account,
+        "Publisher"
+    );
+    Ok(())
+}
+
+#[test]
+fn old_membership_snapshot_is_archived_without_granting_or_resetting_limits() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let db = db::connect(root.path())?;
+    db.execute_batch("DROP TABLE publish_stage; ALTER TABLE publish_results DROP COLUMN messages; PRAGMA user_version=6;")?;
+    let until = Utc::now().timestamp() + 240;
+    db.execute(
+        "INSERT INTO membership_jobs VALUES(1,'rate_limited',?)",
+        [until],
+    )?;
+    db.execute_batch("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<5)
+        INSERT INTO accounts(id,source,title,username) SELECT x,'fixture'||x,'Publisher','' FROM n;
+        WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<346)
+        INSERT INTO groups(input,title,membership) SELECT 'https://t.me/group'||x,'','unverified' FROM n;
+        INSERT INTO membership_pairs(job,account,input,authorized) SELECT 1,a.id,g.input,0 FROM accounts a CROSS JOIN groups g;
+        INSERT INTO group_join_permissions SELECT a.id,g.input,1 FROM accounts a CROSS JOIN groups g;")?;
+    drop(db);
+    let db = db::connect(root.path())?;
+    assert!(root.path().join("state-before-schema-7-v6.db").is_file());
+    assert_eq!(
+        core::membership::latest(&db)?.unwrap().state,
+        "legacy_closed"
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM membership_pairs WHERE authorized=0",
+            [],
+            |r| r.get::<_, i64>(0)
+        )?,
+        1730
+    );
+    assert!(core::blocked(&db)?);
+    assert_eq!(
+        db.query_row(
+            "SELECT value FROM runtime WHERE key='flood_until'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )?,
+        until
     );
     Ok(())
 }
