@@ -110,7 +110,7 @@ fn enabled_scope_aliases_and_pending_members_are_deduplicated() -> Result<()> {
     assert_eq!(
         db.query_row("SELECT count(*) FROM group_memberships", [], |r| r
             .get::<_, i64>(0))?,
-        3
+        2
     );
     assert_eq!(
         db.query_row("SELECT count(*) FROM group_permissions", [], |r| r

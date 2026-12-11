@@ -116,15 +116,11 @@ fn begin(db: &mut Connection) -> Result<i64> {
     let job = tx.last_insert_rowid();
     let publishers = super::execution::publishers(&tx)?;
     let mut count = 0;
-    for (index, group) in crate::database::groups(&tx)?.into_iter().enumerate() {
+    for group in crate::database::groups(&tx)? {
         if !group.enabled {
             continue;
         }
-        let account = publishers
-            .iter()
-            .find(|a| Some(a.id) == group.account)
-            .or_else(|| publishers.get(index % publishers.len().max(1)));
-        let Some(account) = account else {
+        let Some(account) = super::execution::publisher_for(&publishers, &group) else {
             break;
         };
         count += tx.execute(
@@ -353,6 +349,7 @@ pub(crate) fn attempt(
         }
     };
     let group = match resolve(db, group, &value) {
+        Ok(target) if target != group && job.is_some() => return Ok("skipped"),
         Ok(group) => group,
         Err(_) => return Ok("conflict"),
     };

@@ -74,6 +74,19 @@ pub(crate) fn publishers(db: &Connection) -> Result<Vec<db::Account>> {
         .collect())
 }
 
+pub(crate) fn publisher_for<'a>(
+    publishers: &'a [db::Account],
+    group: &db::Group,
+) -> Option<&'a db::Account> {
+    publishers
+        .iter()
+        .find(|account| Some(account.id) == group.account)
+        .or_else(|| {
+            let index = group.id.saturating_sub(1) as usize;
+            publishers.get(index % publishers.len().max(1))
+        })
+}
+
 pub fn scope(db: &Connection) -> Result<Vec<i64>> {
     if publishers(db)?.is_empty() {
         return Ok(Vec::new());
@@ -119,7 +132,7 @@ fn preview_for(
     let mut posts = stmt.query([preset])?;
     let mut next = None;
     let publishers = publishers(db)?;
-    for (index, group) in db::groups(db)?.into_iter().enumerate() {
+    for group in db::groups(db)? {
         let excluded = if !group.enabled {
             "Đã tắt"
         } else if group.peer.is_some()
@@ -138,11 +151,7 @@ fn preview_for(
             ));
             continue;
         }
-        let account = publishers
-            .iter()
-            .find(|a| Some(a.id) == group.account)
-            .or_else(|| publishers.get(index % publishers.len().max(1)));
-        let Some(account) = account else {
+        let Some(account) = publisher_for(&publishers, &group) else {
             result.excluded.push((
                 super::group_label(&group.input, &group.title),
                 "Chưa có tài khoản đang bật và đã đăng nhập".into(),
@@ -320,12 +329,7 @@ fn execute(
                 .optional()?)
         };
         let Some((_, group, peer, input, _, cached)) = route(db, &entry)? else {
-            stage(
-                db,
-                run,
-                entry.permission,
-                "Nhóm, tài khoản hoặc quyền đăng đã đổi",
-            )?;
+            stage(db, run, entry.permission, "Nhóm hoặc tài khoản đã đổi")?;
             incomplete = true;
             continue;
         };
@@ -362,7 +366,7 @@ fn execute(
                 &tx,
                 run,
                 entry.permission,
-                "Nhóm hoặc quyền đã đổi trong lúc kiểm tra",
+                "Nhóm hoặc tài khoản đã đổi trong lúc kiểm tra",
             )?;
             tx.commit()?;
             incomplete = true;
