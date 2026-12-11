@@ -1,5 +1,11 @@
 # Nhật ký thay đổi BG_PR3A
 
+## 2.3.1
+
+- Chờ đủ cửa sổ profile thật trước khi tự sắp xếp Telegram Desktop. Dùng cùng backend với nút Sắp xếp và CLI.
+- Hiển thị tiến độ chờ, lỗi từng profile và thao tác thử lại đúng phạm vi. Khi lỗi lúc xếp, thử lại trên các tiến trình hiện có.
+- Kiểm tra workspace, màn hình, thứ tự cột và hình học sau khi xếp trên Umbriel.
+
 ## 2.3.0
 
 - Tách dashboard thành dải sáu mô-đun, vùng vận hành có hàng đợi hoặc tiến độ và Inspector cuộn độc lập.

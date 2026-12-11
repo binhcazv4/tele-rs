@@ -38,7 +38,11 @@ pub enum Task {
     Target(String),
     Test,
     TestReport(Vec<PathBuf>, String),
-    Desktop(Vec<i64>, std::sync::Arc<std::sync::atomic::AtomicBool>),
+    Desktop(
+        Vec<i64>,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        bool,
+    ),
     CaptureTest(i64, String, bool),
     PublicationCapture(i64, bool),
     MonitorList,
@@ -55,7 +59,7 @@ pub enum Reply {
     Profiles(Vec<core::Profile>),
     Started,
     DesktopProgress(usize, usize, desktop::Status),
-    DesktopDone,
+    DesktopDone(Option<String>),
     Monitors(Vec<desktop::Monitor>),
     CaptureTest(core::independent::Captured),
 }
@@ -94,6 +98,7 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
             if matches!(task, Some(Task::ConfigChanged)) {
                 continue;
             }
+            let desktop_task = matches!(task, Some(Task::Desktop(..) | Task::ManageDesktop(..)));
             let result = (|| -> Result<Option<Reply>> {
                 if let Some(Task::Backup(folder)) = &task {
                     let path =
@@ -118,8 +123,13 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                 }
                 let mut db = database::connect(&root)?;
                 match &task {
-                    Some(Task::Desktop(selected, cancel)) => {
-                        let result = desktop::batch(
+                    Some(Task::Desktop(selected, cancel, arrange_only)) => {
+                        let work = if *arrange_only {
+                            desktop::retry_arrange
+                        } else {
+                            desktop::batch
+                        };
+                        let result = work(
                             &root,
                             &db,
                             &config,
@@ -130,8 +140,6 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                                 context.request_repaint();
                             },
                         );
-                        let _ = reply.send(Reply::DesktopDone);
-                        context.request_repaint();
                         return result.map(|_| None);
                     }
                     Some(Task::MonitorList) => {
@@ -153,7 +161,7 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                         for (index, item) in items.into_iter().enumerate() {
                             let _ = reply.send(Reply::DesktopProgress(index + 1, count, item));
                         }
-                        return Ok(Some(Reply::DesktopDone));
+                        return Ok(None);
                     }
                     Some(Task::CaptureTest(account, link, true)) => {
                         return Ok(Some(Reply::CaptureTest(core::independent::capture(
@@ -383,6 +391,18 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
             if qr_lock.is_none() {
                 worker = None;
                 ticks = 0;
+            }
+            if desktop_task {
+                if reply
+                    .send(Reply::DesktopDone(
+                        result.err().map(|error| error.to_string()),
+                    ))
+                    .is_err()
+                {
+                    break;
+                }
+                context.request_repaint();
+                continue;
             }
             match result {
                 Ok(None) => continue,

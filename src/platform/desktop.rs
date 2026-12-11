@@ -422,44 +422,281 @@ pub fn batch_for_run(
     config: &Config,
     selected: &[i64],
     run: Option<i64>,
+    cancelled: impl FnMut() -> bool,
+    update: impl FnMut(usize, usize, Status),
+) -> Result<()> {
+    batch_windows(
+        root,
+        db,
+        config,
+        selected,
+        LaunchMode::Open(run),
+        cancelled,
+        update,
+    )
+}
+
+pub fn retry_arrange(
+    root: &Path,
+    db: &Connection,
+    config: &Config,
+    selected: &[i64],
+    cancelled: impl FnMut() -> bool,
+    update: impl FnMut(usize, usize, Status),
+) -> Result<()> {
+    if selected.is_empty() {
+        return Err("Cần chọn các profile đã mở để thử xếp lại".into());
+    }
+    batch_windows(
+        root,
+        db,
+        config,
+        selected,
+        LaunchMode::Existing,
+        cancelled,
+        update,
+    )
+}
+
+enum LaunchMode {
+    Open(Option<i64>),
+    Existing,
+}
+
+fn batch_windows(
+    root: &Path,
+    db: &Connection,
+    config: &Config,
+    selected: &[i64],
+    mode: LaunchMode,
     mut cancelled: impl FnMut() -> bool,
     mut update: impl FnMut(usize, usize, Status),
 ) -> Result<()> {
     ensure_supported()?;
     let _lock = lock(root)?;
-    let rows = profiles_for(db, config, selected, false)?;
-    launch_rows(rows, &mut cancelled, &mut update, |profile| {
-        let (state, detail) = launch(profile, None)?;
-        let instances = processes(profile)?;
-        let mut matches = instances
-            .iter()
-            .filter(|process| matching(process, profile));
-        if let Some(instance) = matches.next()
-            && matches.next().is_none()
-        {
-            let owner = if state == "started" { run } else { None };
-            db.execute("INSERT INTO desktop_managed VALUES (?,?,?,?) ON CONFLICT(account) DO UPDATE SET
+    let rows = open_profiles(db, config, selected)?;
+    let total = rows.len();
+    if total == 0 {
+        return Err("Không có profile đang bật và thuộc phạm vi đã chọn".into());
+    }
+    if matches!(mode, LaunchMode::Existing) && selected.len() != total {
+        return Err("Tập profile cần thử lại đã đổi. Chưa sắp xếp".into());
+    }
+    let targets: Vec<_> = rows
+        .iter()
+        .filter_map(|(_, _, result)| result.as_ref().ok().cloned())
+        .collect();
+    let run = match mode {
+        LaunchMode::Open(run) => run,
+        LaunchMode::Existing => None,
+    };
+    let log_stage = |level, event: &str| {
+        let _ = crate::core::log(
+            root,
+            config,
+            chrono::Utc::now(),
+            level,
+            "desktop",
+            run,
+            event,
+        );
+    };
+    let phase = |update: &mut dyn FnMut(usize, usize, Status), done, state: &str, detail: &str| {
+        update(
+            done,
+            total,
+            Status {
+                account: 0,
+                name: String::new(),
+                state: state.into(),
+                detail: detail.into(),
+            },
+        );
+    };
+    if matches!(mode, LaunchMode::Open(_)) {
+        log_stage("info", &format!("launch_batch_{total}"));
+        let mut failed = 0;
+        launch_rows(
+            rows,
+            &mut cancelled,
+            &mut |done, total, status| {
+                if status.state == "failed" {
+                    failed += 1;
+                    log_stage("warn", "launch_failed");
+                }
+                update(done, total, status);
+            },
+            |profile| {
+                if !config.window_management.reuse_existing && !running(profile)?.is_empty() {
+                    return Err("Profile đang chạy nhưng cấu hình đã tắt dùng lại cửa sổ".into());
+                }
+                let (state, detail) = launch(profile, None)?;
+                let instances = processes(profile)?;
+                let mut matches = instances
+                    .iter()
+                    .filter(|process| matching(process, profile));
+                if let Some(instance) = matches.next()
+                    && matches.next().is_none()
+                {
+                    let owner = if state == "started" { run } else { None };
+                    db.execute("INSERT INTO desktop_managed VALUES (?,?,?,?) ON CONFLICT(account) DO UPDATE SET
                 pid=excluded.pid,birth=excluded.birth,
                 opened_by=CASE WHEN pid=excluded.pid AND birth=excluded.birth THEN opened_by ELSE excluded.opened_by END",
                 rusqlite::params![profile.id,instance.pid,instance.birth,owner])?;
+                }
+                Ok((state, detail))
+            },
+        );
+        if cancelled() {
+            log_stage("info", "launch_cancelled");
+            return Err("Đã hủy. Các tiến trình đã mở vẫn chạy".into());
         }
-        Ok((state, detail))
-    });
-    if config.window_management.auto_arrange
-        && !cancelled()
-        && (selected.is_empty() || run.is_some())
-        && let Ok(statuses) = control::batch(
-            profiles_for(db, config, selected, false)?,
-            config,
-            Operation::Arrange,
-        )
-    {
-        let total = statuses.len();
-        for (index, item) in statuses.into_iter().enumerate() {
-            update(index + 1, total, item);
+        if failed > 0 {
+            return Err(format!("{failed}/{total} profile lỗi khi mở. Chưa sắp xếp cửa sổ").into());
         }
+        if !config.window_management.auto_arrange {
+            log_stage("info", "auto_arrange_disabled");
+            return Ok(());
+        }
+    } else if targets.len() != total {
+        return Err("Một số profile đã đổi cấu hình. Chưa sắp xếp".into());
     }
-    Ok(())
+
+    let result = (|| -> Result<()> {
+        log_stage("info", "window_waiting");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut previous = None;
+        let ready = loop {
+            if cancelled() {
+                return Err("Đã hủy chờ cửa sổ. Chưa sắp xếp".into());
+            }
+            let windows = ready_windows(&targets)?;
+            let count = windows.iter().flatten().count();
+            if previous != Some(count) {
+                phase(
+                    &mut update,
+                    count,
+                    "window_waiting",
+                    "Đang đợi cửa sổ Telegram",
+                );
+                log_stage("info", &format!("window_ready_{count}_of_{total}"));
+                previous = Some(count);
+            }
+            if count == total {
+                break windows;
+            }
+            if Instant::now() >= deadline {
+                for (profile, window) in targets.iter().zip(windows) {
+                    if window.is_none() {
+                        update(
+                            count,
+                            total,
+                            Status {
+                                account: profile.id,
+                                name: profile.name.clone(),
+                                state: "timeout".into(),
+                                detail: "Hết thời gian chờ cửa sổ Telegram".into(),
+                            },
+                        );
+                    }
+                }
+                return Err(format!("Chỉ thấy {count}/{total} cửa sổ. Chưa sắp xếp").into());
+            }
+            std::thread::sleep(
+                Duration::from_millis(200).min(deadline.saturating_duration_since(Instant::now())),
+            );
+        };
+        let selected: Vec<_> = targets.iter().map(|profile| profile.id).collect();
+        let current = open_profiles(db, config, &selected)?;
+        if current.len() != total
+            || !current
+                .iter()
+                .zip(&targets)
+                .all(|((_, _, profile), target)| {
+                    profile.as_ref().is_ok_and(|profile| {
+                        profile.id == target.id
+                            && profile.directory == target.directory
+                            && profile.executable == target.executable
+                    })
+                })
+        {
+            return Err("Danh sách hoặc quyền profile đã thay đổi. Chưa sắp xếp".into());
+        }
+        let fresh = ready_windows(&targets)?;
+        let mut verified = Vec::with_capacity(total);
+        for ((previous, current), profile) in ready.into_iter().zip(fresh).zip(targets) {
+            match (previous, current) {
+                (Some(previous), Some(current)) if control::same_identity(&previous, &current) => {
+                    verified.push((current, profile));
+                }
+                _ => return Err("Cửa sổ đã đổi trước khi xếp. Hãy thử lại".into()),
+            }
+        }
+        if cancelled() {
+            return Err("Đã hủy trước khi sắp xếp".into());
+        }
+        log_stage("info", "arranging");
+        phase(&mut update, total, "arranging", "Đang sắp xếp cửa sổ");
+        let results = control::apply(verified, config, Operation::Arrange)?;
+        let complete = results
+            .iter()
+            .filter(|status| status.state == "complete")
+            .count();
+        for (index, status) in results.into_iter().enumerate() {
+            update(index + 1, total, status);
+        }
+        if complete != total {
+            log_stage("warn", &format!("partial_{complete}_of_{total}"));
+            return Err(format!(
+                "Xác nhận bố cục {complete}/{total} cửa sổ. Xem chi tiết trong Tài khoản"
+            )
+            .into());
+        }
+        log_stage("info", "verified");
+        phase(&mut update, total, "verified", "Đã xác nhận bố cục");
+        Ok(())
+    })();
+    if let Err(error) = &result {
+        log_stage("warn", "auto_arrange_incomplete");
+        phase(&mut update, 0, "failed", &error.to_string());
+    }
+    result
+}
+
+type ProfileRow = (i64, String, Result<Profile>);
+
+fn open_profiles(db: &Connection, config: &Config, selected: &[i64]) -> Result<Vec<ProfileRow>> {
+    let enabled = database::accounts(db)?
+        .into_iter()
+        .filter(|account| account.enabled)
+        .map(|account| account.id)
+        .collect::<std::collections::HashSet<_>>();
+    let mut report = db.prepare("SELECT account FROM report_identity")?;
+    let report = report
+        .query_map([], |row| row.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut rows = profiles_for(db, config, selected, false)?;
+    rows.retain(|(id, _, _)| enabled.contains(id) && !report.contains(id));
+    Ok(rows)
+}
+
+fn ready_windows(targets: &[Profile]) -> Result<Vec<Option<control::Window>>> {
+    let snapshot = control::WindowSnapshot::fetch()?;
+    let mut ids = std::collections::HashSet::new();
+    targets
+        .iter()
+        .map(|profile| {
+            let window = snapshot
+                .ready(profile)
+                .map_err(|error| format!("{}: {error}", profile.name))?;
+            if let Some(window) = &window
+                && !ids.insert(window.id.clone())
+            {
+                return Err("Nhiều profile trùng cùng một cửa sổ. Chưa sắp xếp".into());
+            }
+            Ok(window)
+        })
+        .collect()
 }
 
 fn managed(

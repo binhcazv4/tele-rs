@@ -44,23 +44,49 @@ pub enum Operation {
 }
 
 pub fn checked(profile: &Profile) -> Result<Option<Window>> {
+    checked_with(profile, platform_windows)
+}
+
+fn checked_with(
+    profile: &Profile,
+    windows: impl FnOnce(u32) -> Result<Vec<Window>>,
+) -> Result<Option<Window>> {
     let processes = processes(profile)?;
-    let matches: Vec<_> = processes
+    let mut matches = processes
         .iter()
-        .filter(|process| matching(process, profile))
-        .collect();
-    if matches.is_empty() {
+        .filter(|process| matching(process, profile));
+    let Some(process) = matches.next() else {
         return Ok(None);
-    }
-    if matches.len() != 1 {
+    };
+    if matches.next().is_some() {
         return Err("Có nhiều tiến trình khớp cùng profile".into());
     }
-    let process = matches[0];
-    let candidate = platform_windows(process.pid)?;
-    match candidate.as_slice() {
+    match windows(process.pid)?.as_slice() {
         [] => Ok(None),
         [window] if window.birth == process.birth => Ok(Some(window.clone())),
         _ => Err("Không xác nhận được duy nhất một cửa sổ của profile".into()),
+    }
+}
+
+pub(super) struct WindowSnapshot {
+    #[cfg(target_os = "linux")]
+    rows: serde_json::Value,
+}
+
+impl WindowSnapshot {
+    pub(super) fn fetch() -> Result<Self> {
+        Ok(Self {
+            #[cfg(target_os = "linux")]
+            rows: request(serde_json::json!({"cmd":"windows"}))?,
+        })
+    }
+
+    pub(super) fn ready(&self, profile: &Profile) -> Result<Option<Window>> {
+        #[cfg(target_os = "linux")]
+        let window = checked_with(profile, |pid| parse_windows(&self.rows, pid, true))?;
+        #[cfg(windows)]
+        let window = checked(profile)?;
+        Ok(window.filter(|window| window.area.width > 0 && window.area.height > 0))
     }
 }
 
@@ -88,6 +114,16 @@ pub fn batch(
             }),
         }
     }
+    statuses.extend(apply(windows, config, operation)?);
+    Ok(statuses)
+}
+
+pub(super) fn apply(
+    windows: Vec<(Window, Profile)>,
+    config: &Config,
+    operation: Operation,
+) -> Result<Vec<super::Status>> {
+    let mut statuses = Vec::new();
     if windows.is_empty() {
         return Ok(statuses);
     }
@@ -194,10 +230,10 @@ pub fn restore_minimized(window: &Window) -> Result<()> {
 #[cfg(target_os = "linux")]
 pub fn umbriel_socket() -> Option<std::path::PathBuf> {
     use std::os::unix::fs::FileTypeExt;
-    let display = std::env::var_os("WAYLAND_DISPLAY")?;
     let path = std::env::var_os("UMBRIEL_SOCKET")
         .map(std::path::PathBuf::from)
         .or_else(|| {
+            let display = std::env::var_os("WAYLAND_DISPLAY")?;
             Some(
                 std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?)
                     .join(format!("umbriel-{}.sock", display.to_string_lossy())),
@@ -225,15 +261,22 @@ pub(super) fn request(payload: serde_json::Value) -> Result<serde_json::Value> {
         .take(1024 * 1024)
         .read_line(&mut reply)?;
     let response: serde_json::Value = serde_json::from_str(&reply)?;
-    response
-        .get("ok")
-        .cloned()
-        .ok_or_else(|| "Umbriel từ chối lệnh hoặc phiên bản IPC không tương thích".into())
+    response.get("ok").cloned().ok_or_else(|| {
+        let action = payload["action"]
+            .as_str()
+            .or_else(|| payload["cmd"].as_str())
+            .unwrap_or("IPC");
+        format!("Umbriel từ chối thao tác {action}").into()
+    })
 }
 
 #[cfg(target_os = "linux")]
 fn platform_windows(pid: u32) -> Result<Vec<Window>> {
-    let rows = request(serde_json::json!({"cmd":"windows"}))?;
+    parse_windows(&request(serde_json::json!({"cmd":"windows"}))?, pid, false)
+}
+
+#[cfg(target_os = "linux")]
+fn parse_windows(rows: &serde_json::Value, pid: u32, unique_id: bool) -> Result<Vec<Window>> {
     let rows = rows
         .as_array()
         .ok_or("Phản hồi danh sách cửa sổ Umbriel không hợp lệ")?;
@@ -250,12 +293,21 @@ fn platform_windows(pid: u32) -> Result<Vec<Window>> {
                     .and_then(|n| i32::try_from(n).ok())
                     .ok_or("Thiếu hình học Umbriel")
             };
+            let id = row["id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .ok_or("Thiếu ID cửa sổ Umbriel")?;
+            if unique_id
+                && rows
+                    .iter()
+                    .filter(|candidate| candidate["id"] == id)
+                    .count()
+                    != 1
+            {
+                return Err("ID cửa sổ Umbriel không duy nhất".into());
+            }
             Ok(Window {
-                id: row["id"]
-                    .as_str()
-                    .filter(|id| !id.is_empty())
-                    .ok_or("Thiếu ID cửa sổ Umbriel")?
-                    .to_owned(),
+                id: id.to_owned(),
                 pid,
                 birth: birth.clone(),
                 minimized: row["minimized"].as_bool().unwrap_or(false),

@@ -187,30 +187,72 @@ pub(super) fn arrange(
     focused(&targets[0])?;
     send("column-center", json!({}))?;
     verify()?;
-    let states = targets.iter().map(window).collect::<Result<Vec<_>>>()?;
-    if states
-        .iter()
-        .any(|r| r["workspace"] != id || r["floating"] != false || r["row"].as_i64() != Some(0))
-        || states
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(800);
+    loop {
+        let rows = query("windows")?;
+        let states = targets
+            .iter()
+            .map(|target| {
+                rows.iter()
+                    .find(|row| {
+                        row["id"] == target.id
+                            && row["pid"].as_u64() == Some(target.pid.into())
+                            && super::linux_birth(target.pid).as_deref()
+                                == Some(target.birth.as_str())
+                    })
+                    .ok_or("Cửa sổ đã đổi sau khi xếp")
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let ordered = states.iter().all(|row| {
+            row["workspace"] == id
+                && row["output"] == monitor.name
+                && row["floating"] == false
+                && row["row"].as_i64() == Some(0)
+                && row["column"].as_i64().is_some_and(|column| column >= 0)
+        }) && states
             .windows(2)
-            .any(|pair| pair[0]["column"].as_i64() >= pair[1]["column"].as_i64())
-    {
-        return Err("Umbriel chưa xác nhận thứ tự các cột".into());
-    }
-    let total = states
-        .iter()
-        .map(|r| r["w"].as_i64().unwrap_or(0))
-        .sum::<i64>();
-    Ok(format!(
-        "{} cột Scrolling · {} px logical{}",
-        targets.len(),
-        total,
-        if total > i64::from(monitor.area.width) {
-            " · có cột ngoài viewport"
-        } else {
-            ""
+            .all(|pair| pair[0]["column"].as_i64() < pair[1]["column"].as_i64());
+        let geometry = states
+            .iter()
+            .map(|row| {
+                let position = row["x"].as_i64()?;
+                let width = row["w"].as_i64()?;
+                (width > 0 && row["h"].as_i64().is_some_and(|height| height > 0))
+                    .then_some((position, width))
+            })
+            .collect::<Option<Vec<_>>>();
+        if let (true, Some(geometry)) = (ordered, geometry) {
+            let total: i64 = geometry.iter().map(|(_, width)| width).sum();
+            let gap = i64::from(config.gap_logical_px) * targets.len().saturating_sub(1) as i64;
+            let left = geometry.iter().map(|(x, _)| *x).min().unwrap_or(0);
+            let right = geometry
+                .iter()
+                .map(|(x, width)| x + width)
+                .max()
+                .unwrap_or(0);
+            let overflow = (total + gap).max(right - left) > i64::from(monitor.area.width) + 2;
+            if !overflow || config.umbriel_fixed_width != 0 {
+                return Ok(format!(
+                    "{} cột Scrolling · {total} px logical{}",
+                    targets.len(),
+                    if overflow {
+                        " · có cột ngoài viewport"
+                    } else {
+                        ""
+                    }
+                ));
+            }
         }
-    ))
+        if std::time::Instant::now() >= deadline {
+            return Err(if ordered {
+                "Cột chưa vừa viewport hoặc Umbriel chưa xác nhận kích thước"
+            } else {
+                "Umbriel chưa xác nhận màn hình, workspace và thứ tự các cột"
+            }
+            .into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    }
 }
 
 #[cfg(test)]

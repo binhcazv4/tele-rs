@@ -1,0 +1,165 @@
+{
+  "project": "BG_PR3A",
+  "spec_version": "2.3.1",
+  "type": "targeted_hotfix",
+  "base_version": "2.3.0",
+  "repository": "https://github.com/binhcazv4/tele-rs/",
+  "base_ref": "v2.3.0",
+  "language": "vi-VN",
+  "agent_instruction": "Sửa dứt điểm auto-arrange sau khi mở Telegram trên Umbriel. Đây là patch độc lập, có ưu tiên đối với phần bị lỗi; giữ nguyên mọi yêu cầu và chức năng v2.3.0 không xung đột. Đọc source và git diff thực tế trước khi sửa. Không viết lại scrolling backend đã hoạt động, không redesign GUI, không sửa compositor, không thay đổi Python worker hoặc session. Chỉ điều khiển profile do người dùng cấu hình, không đụng Telegram cá nhân hoặc tài khoản báo cáo.",
+  "observed_runtime": {
+    "app_version": "bg_pr3a 2.3.0",
+    "umbriel_version": "1.0.0 (v1.0.0-9-g190c3397bfdf)",
+    "monitor": {
+      "name": "HDMI-A-1",
+      "logical_width": 1920,
+      "logical_height": 1080,
+      "scale": 1.0
+    },
+    "actual_config": {
+      "auto_arrange": true,
+      "layout": "horizontal",
+      "monitor": "HDMI-A-1",
+      "gap_logical_px": 0,
+      "reuse_existing": true,
+      "umbriel_scrolling": true,
+      "umbriel_workspace": "BG_PR3A",
+      "umbriel_fixed_width": 0
+    },
+    "before_manual_arrange": {
+      "managed_windows": 5,
+      "personal_telegram_windows": 1,
+      "managed_workspace": "ws-1",
+      "managed_columns": [
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "managed_width_logical_px": 956,
+      "floating": false,
+      "dedicated_workspace_present": false,
+      "other_apps_present": true
+    },
+    "manual_command": "bg_pr3a arrange-windows",
+    "manual_result": {
+      "complete": 5,
+      "detail": "5 cột Scrolling · 1912 px logical",
+      "user_confirmed_working": true
+    },
+    "interpretation": "CLI thành công sau khi các cửa sổ đã xuất hiện. Điều này khoanh vùng lỗi vào luồng mở/auto-arrange hoặc khác biệt target/state giữa GUI và CLI; chưa chứng minh tuyệt đối race condition. 1912 px là tổng chiều rộng được backend báo, chưa có snapshot IPC sau khi arrange để xác minh geometry độc lập.",
+    "privacy": "Không đưa tên, ID tài khoản, session, API hash hoặc PID thật vào source/tests; dùng fixture giả."
+  },
+  "source_audit": {
+    "candidate_files": [
+      "src/platform/desktop.rs",
+      "src/platform/desktop/control.rs",
+      "src/platform/desktop/scrolling.rs",
+      "src/core/config.rs"
+    ],
+    "tasks": [
+      "Tìm entrypoint CLI arrange-windows đang hoạt động và call graph GUI mở tất cả/mở đã chọn/Sắp xếp lại/Bắt đầu/scheduler. Xác nhận tên hàm và schema từ checkout thực tế, không giả định từ tên file.",
+      "Kiểm tra launcher có trả success khi chỉ thấy PID, danh sách targets có bị lọc mất cửa sổ chưa xuất hiện, và auto-arrange có bỏ qua Err hoặc trạng thái partial hay không.",
+      "So sánh config snapshot, tập target, thứ tự, monitor, workspace và runtime locks giữa CLI và GUI.",
+      "Thêm log theo stage để xác định lỗi thực tế trước khi sửa; không log nội dung tin nhắn hoặc secrets."
+    ]
+  },
+  "patch_2_3_1": {
+    "shared_orchestration": {
+      "rules": [
+        "Dùng chung backend arrange-windows hiện tại cho CLI, GUI, manual và auto; trích helper orchestration nhỏ nếu cần, không chạy CLI con từ GUI nếu có thể gọi Rust trực tiếp.",
+        "Snapshot danh sách target được chọn và enabled theo account priority tại đầu thao tác. Mở tất cả = toàn bộ enabled đủ điều kiện; mở đã chọn = selected AND enabled; không thêm tài khoản khác. CLI giữ semantics hiện có.",
+        "Revalidate quyền, profile identity, process birth/PID và Window ID trước mutation. Reuse existing, launch only missing, không restart/kill.",
+        "Nếu auto_arrange=false, vẫn mở cửa sổ và cập nhật trạng thái nhưng không tự xếp. Nút Sắp xếp lại và CLI vẫn hoạt động.",
+        "Single-flight operation lock cho thao tác window management liên quan; không chạy đồng thời các tác vụ focus-sensitive; hỗ trợ cancel trong lúc chờ. Không chặn egui render thread."
+      ]
+    },
+    "window_readiness": {
+      "poll_interval_ms": 200,
+      "timeout_ms": 20000,
+      "clock": "monotonic",
+      "rules": [
+        "Đếm cửa sổ toplevel thực tế của toàn bộ target snapshot, không chỉ đếm PID. Dùng Umbriel windows IPC và cơ chế profile/PID/window identity đang có.",
+        "Toplevel hợp lệ: đúng profile, còn sống, ID duy nhất, không phải child/popup, geometry dương khi backend cần; không yêu cầu đang nằm trong viewport vì scrolling có thể offscreen. Không dựa chỉ trên app_id hay title.",
+        "Nếu có nhiều ứng viên cho một profile, xử lý ambiguity an toàn, không đoán. Một IPC snapshot mỗi poll cho cả batch, tránh N lần gọi IPC.",
+        "Khi đủ N cửa sổ hợp lệ thì xếp ngay; xác minh snapshot mới trước mutation. Không fixed sleep 20 giây, không busy loop, không chờ vô hạn. Nếu cần chờ ổn định do compositor animation, dùng bounded settle dựa trên geometry/focus thực tế.",
+        "Nếu timeout hoặc launch failure: báo thiếu profile nào, không báo complete; không chia layout thành công cho tập thiếu trong chế độ auto mặc định. Cho phép retry phần còn thiếu hoặc Sắp xếp lại; chỉ xếp subset nếu người dùng chủ động yêu cầu rõ ràng.",
+        "Nếu N=0: không gọi arrange, trả trạng thái no eligible targets rõ ràng."
+      ]
+    },
+    "arrangement": {
+      "rules": [
+        "Giữ thuật toán Scrolling đang chạy được qua CLI. Khi fit mode (umbriel_fixed_width=0), tính theo N target đã xác thực đầy đủ, không theo số cửa sổ tình cờ xuất hiện sớm.",
+        "Dùng config đang lưu thực tế: umbriel_scrolling, umbriel_workspace, umbriel_fixed_width, layout, monitor, gap_logical_px, auto_arrange, reuse_existing. Không tạo schema song song theo tên trong spec cũ; nếu migration cần thiết phải backward-compatible.",
+        "Với cấu hình quan sát được, đưa đúng 5 managed windows vào workspace BG_PR3A trên HDMI-A-1, mỗi account một cột tiled riêng, theo thứ tự priority. Tạo workspace nếu cần và hợp lệ; không đổi layout workspace chứa app không liên quan.",
+        "Kiểm tra workspace/monitor, floating=false, column duy nhất, row phù hợp, thứ tự, kích thước và fit thực tế qua IPC sau arrange; focus cột đầu theo behavior hiện tại. Tính usable area, gap, border, minimum width và scale; báo overflow nếu không thể fit, không báo thành công giả.",
+        "Không thay đổi layout/geometry của Telegram cá nhân, main report account hoặc ứng dụng ngoài target. Không fallback âm thầm sang Floating.",
+        "Không hardcode 5 tài khoản hay 1920 px; giá trị quan sát chỉ là regression fixture. Bảo toàn fixed-width scrolling, Floating và Windows."
+      ]
+    },
+    "status_and_errors": {
+      "rules": [
+        "Phân biệt launch_process_started, window_waiting, window_ready, arranging, verified, timeout, partial và failed. Không đánh đồng PID xuất hiện với hoàn thành layout.",
+        "Hiện tiến độ gọn trong GUI: Đang mở cửa sổ 3/5 → Đang sắp xếp → Hoàn thành hoặc lỗi có nút thử lại. Không thêm panel lớn hoặc đổi bố cục.",
+        "Không nuốt lỗi với if let Ok hoặc bỏ qua Result; giữ nguyên lỗi IPC hữu ích sau redaction, trả lỗi chung và per-account status. CLI JSON stdout tương thích, diagnostic stderr/log.",
+        "Khi layout fail, giữ trạng thái thực tế và báo bước lỗi; retry arrange trên các instance đang chạy, không mở trùng hay restart. Không lặp đăng bài, gửi báo cáo hoặc thay đổi lịch sử xuất bản do retry layout."
+      ]
+    },
+    "acceptance_tests": [
+      {
+        "name": "cold_start_delayed_wayland",
+        "setup": "Mock 5 profile: PID xuất hiện sớm, 2 window xuất hiện trước, 3 window xuất hiện trễ trong timeout.",
+        "expect": "Không arrange ở 2/5; arrange đúng một lần khi đủ 5; verify tất cả 5."
+      },
+      {
+        "name": "warm_start",
+        "setup": "5 cửa sổ đã tồn tại.",
+        "expect": "Reuse toàn bộ, không spawn mới, arrange ngay không chờ timeout."
+      },
+      {
+        "name": "selected_only",
+        "setup": "Chọn 2/5 enabled.",
+        "expect": "Chỉ mở/xếp 2 target; không di chuyển 3 cửa sổ khác."
+      },
+      {
+        "name": "timeout_and_retry",
+        "setup": "4/5 window sẵn sàng, một profile timeout.",
+        "expect": "Báo thiếu 1, không complete giả; retry sau khi cửa sổ xuất hiện không spawn trùng."
+      },
+      {
+        "name": "ipc_failure",
+        "setup": "IPC trả lỗi focus/workspace/resize hoặc geometry không đạt.",
+        "expect": "Lỗi hiển thị GUI và log; không báo complete; CLI tương thích."
+      },
+      {
+        "name": "auto_arrange_off",
+        "expect": "Open không tự thay layout, manual arrange vẫn chạy."
+      },
+      {
+        "name": "scope_and_concurrency",
+        "expect": "Không đụng Telegram cá nhân/app khác; double click hoặc chạy CLI/GUI song song không gây focus race; cancellation không để job chạy tiếp ngầm."
+      },
+      {
+        "name": "platform_regression",
+        "expect": "Floating và Windows giữ chức năng cũ; existing sessions/config/database/worker không đổi."
+      },
+      {
+        "name": "real_umbriel",
+        "setup": "Umbriel 1.0.0, HDMI-A-1, 5 profile đã cấu hình, workspace ban đầu có app khác.",
+        "expect": "Một lần bấm Mở tất cả với auto-arrange=true tự hoàn thành, không cần CLI lần hai. Snapshot trước/sau chứng minh workspace BG_PR3A, 5 cột tiled, fit nếu minimum width cho phép; app khác giữ nguyên. Thử mở đã chọn và chạy lại. Không đánh dấu pass nếu chưa chạy thật."
+      }
+    ],
+    "delivery": {
+      "version": "2.3.1 proposed hotfix",
+      "rules": [
+        "Giữ patch nhỏ; cập nhật version/changelog nhất quán nếu phát hành hotfix.",
+        "Kiểm tra git diff, giữ thay đổi local hợp lệ. cargo fmt --check, cargo check --locked --bin bg_pr3a, cargo test --locked, cargo build --release --locked --bin bg_pr3a.",
+        "Tận dụng target cache; không cargo clean, không rebuild/rebundle Python hoặc full Windows release cho lần test local Linux nếu không cần.",
+        "Chỉ thay binary sau build thành công, backup bản cũ, giữ symlink và runtime; không tự overwrite bản cài nếu chưa được yêu cầu.",
+        "Báo changed files, nguyên nhân xác nhận được, kết quả test thật, hạn chế còn lại và rollback. Phân biệt mock test với runtime test."
+      ]
+    }
+  },
+  "definition_of_done": "Mở tất cả/mở đã chọn trong GUI với auto-arrange bật phải tự đợi đúng target windows và sử dụng backend arrange-windows đã hoạt động, xếp đúng layout mà không cần gọi lệnh lần hai. Không lỗi im lặng, không duplicate, không tác động ngoài target, không phá tính năng v2.3.0."
+}

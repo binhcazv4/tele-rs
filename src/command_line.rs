@@ -434,18 +434,24 @@ fn run_cli() -> Result<()> {
         }
         Action::OpenWindows { account } => {
             let mut statuses = Vec::new();
-            platform::desktop::batch(
+            let mut launch_config = cfg.clone();
+            if account.is_some() {
+                launch_config.window_management.auto_arrange = false;
+            }
+            let result = platform::desktop::batch(
                 &root,
                 &db,
-                &cfg,
+                &launch_config,
                 account.as_slice(),
                 || false,
-                |_, _, status| statuses.push(status),
-            )?;
+                |_, _, status| {
+                    if status.account != 0 {
+                        statuses.push(status);
+                    }
+                },
+            );
             output(&statuses)?;
-            if statuses.iter().any(|status| status.state == "failed") {
-                return Err("Có profile không mở được".into());
-            }
+            result?;
         }
         Action::Test(action) => {
             use core::independent;

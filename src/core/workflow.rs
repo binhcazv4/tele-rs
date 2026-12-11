@@ -259,7 +259,6 @@ fn perform(
             if accounts.is_empty() {
                 return skip("Chưa có bài đã xác nhận");
             }
-            let mut failed = 0;
             desktop::batch_for_run(
                 root,
                 db,
@@ -267,17 +266,9 @@ fn perform(
                 &accounts,
                 Some(run),
                 || false,
-                |_, _, item| {
-                    if item.state == "failed" {
-                        failed += 1;
-                    }
-                },
+                |_, _, _| {},
             )?;
-            if failed > 0 {
-                Err(format!("{failed} profile không mở được; có thể gắn ảnh đã đối chiếu").into())
-            } else {
-                done("Đã mở hoặc tái sử dụng profile thuộc lượt")
-            }
+            done("Đã mở hoặc tái sử dụng profile thuộc lượt")
         }
         Step::Capture => {
             if !config.capture.enabled {

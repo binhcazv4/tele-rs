@@ -129,6 +129,11 @@ struct App {
     close_desktop_confirm: bool,
     desktop_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     desktop_count: (usize, usize),
+    desktop_phase: String,
+    desktop_issue: Option<String>,
+    desktop_manage_pending: bool,
+    desktop_arrange_only: bool,
+    desktop_retry_targets: Vec<i64>,
     desktop_statuses: Vec<platform::desktop::Status>,
     test_account: Option<i64>,
     test_link: String,
@@ -332,6 +337,11 @@ impl App {
             close_desktop_confirm: false,
             desktop_cancel: None,
             desktop_count: (0, 0),
+            desktop_phase: String::new(),
+            desktop_issue: None,
+            desktop_manage_pending: false,
+            desktop_arrange_only: false,
+            desktop_retry_targets: Vec::new(),
             desktop_statuses: Vec::new(),
             test_account: None,
             test_link: String::new(),
@@ -469,16 +479,32 @@ impl App {
     }
 
     fn launch_desktop_ids(&mut self, selected: Vec<i64>) {
-        if self.desktop_cancel.is_none() && self.save_pending() {
+        self.start_desktop(selected, false);
+    }
+
+    fn start_desktop(&mut self, selected: Vec<i64>, arrange_only: bool) {
+        if self.desktop_cancel.is_none() && !self.desktop_manage_pending && self.save_pending() {
             let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             if self
                 .tx
-                .send(Task::Desktop(selected, cancel.clone()))
+                .send(Task::Desktop(
+                    selected.clone(),
+                    cancel.clone(),
+                    arrange_only,
+                ))
                 .is_ok()
             {
                 self.desktop_cancel = Some(cancel);
                 self.desktop_statuses.clear();
                 self.desktop_count = (0, 0);
+                self.desktop_issue = None;
+                self.desktop_arrange_only = arrange_only;
+                self.desktop_retry_targets = if arrange_only { selected } else { Vec::new() };
+                self.desktop_phase = if arrange_only {
+                    "Đang đợi cửa sổ".into()
+                } else {
+                    "Đang mở tiến trình".into()
+                };
                 self.note = "Đang mở profile Telegram Desktop…".into();
             }
         }
@@ -488,7 +514,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
-                    self.desktop_cancel.is_none(),
+                    self.desktop_cancel.is_none() && !self.desktop_manage_pending,
                     egui::Button::new("Mở tất cả"),
                 )
                 .clicked()
@@ -497,7 +523,7 @@ impl App {
             }
             if ui
                 .add_enabled(
-                    self.desktop_cancel.is_none()
+                    (self.desktop_cancel.is_none() && !self.desktop_manage_pending)
                         && (self.account.is_some() || !self.accounts_marked.is_empty()),
                     egui::Button::new("Mở đã chọn"),
                 )
@@ -511,24 +537,21 @@ impl App {
                 self.launch_desktop_ids(selected);
             }
             if let Some(cancel) = &self.desktop_cancel
+                && self.desktop_phase != "Đang sắp xếp cửa sổ"
                 && ui.small_button("Hủy phần đang chờ").clicked()
             {
                 cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             }
         });
-        let enabled =
-            crate::platform::desktop::capability() != "manual" && self.desktop_cancel.is_none();
+        let enabled = crate::platform::desktop::capability() != "manual"
+            && (self.desktop_cancel.is_none() && !self.desktop_manage_pending);
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(enabled, egui::Button::new("Sắp xếp"))
                 .clicked()
                 && self.save_pending()
             {
-                self.desktop_statuses.clear();
-                self.task(Task::ManageDesktop(
-                    Vec::new(),
-                    platform::desktop::Operation::Arrange,
-                ));
+                self.manage_desktop(platform::desktop::Operation::Arrange);
             }
             if ui
                 .add_enabled(enabled, egui::Button::new("Đóng tất cả"))
@@ -544,33 +567,50 @@ impl App {
                 .clicked()
             {
                 self.close_desktop_confirm = false;
-                self.desktop_statuses.clear();
-                self.task(Task::ManageDesktop(
-                    Vec::new(),
-                    platform::desktop::Operation::Close,
-                ));
+                self.manage_desktop(platform::desktop::Operation::Close);
             }
         }
-        if self.desktop_cancel.is_some() || self.desktop_count.1 > 0 {
+        if self.desktop_cancel.is_some() || self.desktop_manage_pending || self.desktop_count.1 > 0
+        {
             ui.label(format!(
-                "Desktop · {}/{}",
-                self.desktop_count.0, self.desktop_count.1
+                "{} · {}/{}",
+                self.desktop_phase, self.desktop_count.0, self.desktop_count.1
             ));
-            for item in self.desktop_statuses.clone() {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("{} · {}", item.name, item.detail));
-                    if item.state == "failed"
-                        && ui
-                            .add_enabled(
-                                self.desktop_cancel.is_none(),
-                                egui::Button::new("Thử lại"),
-                            )
-                            .clicked()
-                    {
-                        self.launch_desktop(Some(item.account));
-                    }
-                });
+        }
+        if let Some(issue) = &self.desktop_issue {
+            components::error(ui, issue);
+            if self.desktop_cancel.is_none()
+                && !self.desktop_manage_pending
+                && !self.desktop_retry_targets.is_empty()
+                && ui.small_button("Thử lại các profile này").clicked()
+            {
+                self.start_desktop(
+                    self.desktop_retry_targets.clone(),
+                    self.desktop_arrange_only,
+                );
             }
+        }
+        for item in &self.desktop_statuses {
+            ui.label(format!("{} · {}", item.name, item.detail));
+        }
+    }
+
+    fn manage_desktop(&mut self, operation: platform::desktop::Operation) {
+        if self
+            .tx
+            .send(Task::ManageDesktop(Vec::new(), operation))
+            .is_ok()
+        {
+            self.desktop_manage_pending = true;
+            self.desktop_statuses.clear();
+            self.desktop_retry_targets.clear();
+            self.desktop_issue = None;
+            self.desktop_count = (0, 0);
+            self.desktop_phase = if operation == platform::desktop::Operation::Arrange {
+                "Đang sắp xếp cửa sổ".into()
+            } else {
+                "Đang đóng cửa sổ".into()
+            };
         }
     }
 
@@ -2870,19 +2910,60 @@ impl eframe::App for App {
             match message {
                 Reply::DesktopProgress(done, total, status) => {
                     self.desktop_count = (done, total);
-                    self.desktop_statuses.push(status);
+                    if matches!(status.state.as_str(), "started" | "reused" | "failed")
+                        && status.account != 0
+                        && !self.desktop_manage_pending
+                        && !self.desktop_retry_targets.contains(&status.account)
+                    {
+                        self.desktop_retry_targets.push(status.account);
+                    }
+                    if status.account == 0 {
+                        if status.state == "arranging" {
+                            self.desktop_arrange_only = true;
+                        }
+                        self.desktop_phase = status.detail;
+                    } else if let Some(item) = self
+                        .desktop_statuses
+                        .iter_mut()
+                        .find(|item| item.account == status.account)
+                    {
+                        *item = status;
+                    } else {
+                        self.desktop_statuses.push(status);
+                    }
                 }
                 Reply::Monitors(monitors) => self.desktop_monitors = monitors,
-                Reply::DesktopDone => {
-                    self.desktop_cancel = None;
-                    self.note = if self.desktop_count.1 == 0 {
-                        "Không có tài khoản đang bật để mở".into()
-                    } else {
-                        format!(
-                            "Đã xử lý {}/{} profile",
-                            self.desktop_count.0, self.desktop_count.1
+                Reply::DesktopDone(error) => {
+                    let opening = self.desktop_cancel.take().is_some();
+                    self.desktop_manage_pending = false;
+                    let incomplete = self.desktop_statuses.iter().any(|item| {
+                        matches!(
+                            item.state.as_str(),
+                            "failed" | "skipped" | "timeout" | "cancelled"
                         )
+                    });
+                    self.desktop_issue = error.or_else(|| {
+                        incomplete
+                            .then(|| "Một số profile chưa hoàn tất. Xem chi tiết bên dưới".into())
+                    });
+                    self.desktop_phase = if self.desktop_issue.is_some() {
+                        "Chưa hoàn tất".into()
+                    } else if self.desktop_statuses.is_empty() {
+                        "Không có cửa sổ phù hợp".into()
+                    } else if opening
+                        && self
+                            .desktop_statuses
+                            .iter()
+                            .all(|item| matches!(item.state.as_str(), "started" | "reused"))
+                    {
+                        "Đã mở hoặc dùng lại tiến trình".into()
+                    } else {
+                        "Hoàn tất".into()
                     };
+                    self.note = self
+                        .desktop_issue
+                        .clone()
+                        .unwrap_or_else(|| self.desktop_phase.clone());
                 }
                 Reply::CaptureTest(capture) => {
                     self.note = "Đã lưu ảnh cửa sổ thử".into();
