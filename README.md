@@ -47,7 +47,7 @@ Chỉ định executable của virtualenv qua `BG_PR3A_PYTHON` nếu chạy từ
 ## Xuất bản
 
 1. Tại **Tài khoản**, nhập thư mục cha chứa mỗi profile trong một thư mục con riêng. Mỗi profile đăng bài cần một tệp Telethon `.session` đã xác thực. Chọn **Kiểm tra phiên** để xác nhận danh tính qua Telegram. Phiên gốc được đọc ở chế độ chỉ đọc khi tạo bản SQLite riêng cho worker. Tạo phiên Telethon thủ công bằng quy trình xác thực Telethon nếu profile chỉ có `tdata`. App không chuyển đổi `tdata` hay đọc `2FA.txt`.
-2. Chọn tài khoản. Dán các liên kết do bạn cung cấp vào toolbar. Đánh dấu quyền tham gia khi muốn worker tham gia bằng tài khoản đó. Chọn nhóm trong **Nhóm**, nhập bằng chứng và phạm vi, rồi xác nhận tài khoản đại diện xuất bản. Khả năng join hay gửi tin không tự tạo quyền đăng bài.
+2. Dán hoặc nhập danh sách trong **Nhóm**. Duyệt phạm vi tham gia cho các tài khoản và nhóm đang bật rồi bấm **Đồng bộ nhóm**. Để cấp quyền đăng, chọn tài khoản đại diện và nhóm, nhập bằng chứng và phạm vi rồi xác nhận riêng.
 3. Trong **Kho bài**, lưu bài mới hoặc import TXT, CSV với cột `title,content,preset`, hoặc JSON là mảng các đối tượng bài. TXT tạo một mục văn bản cho mỗi dòng có nội dung. Sửa preset ngay ở mục mở rộng. Nhập biến trong bảng. JSON vẫn có trong mục Nâng cao, ví dụ
 
    ```json
