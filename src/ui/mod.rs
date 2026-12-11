@@ -105,7 +105,6 @@ struct App {
     filter: usize,
     reverse: bool,
     group: Option<i64>,
-    scope: String,
     group_notes: String,
     groups_marked: std::collections::BTreeSet<i64>,
     delete: bool,
@@ -149,7 +148,6 @@ struct App {
     schedule_date: NaiveDate,
     schedule_days: [bool; 7],
     schedule_times: Vec<chrono::NaiveTime>,
-    schedule_approval: bool,
     capture_id: i64,
     capture_path: String,
     capture_checked: bool,
@@ -312,7 +310,6 @@ impl App {
             filter: saved_ui.filter.min(5),
             reverse: saved_ui.sort_by_name,
             group: None,
-            scope: String::new(),
             group_notes: String::new(),
             groups_marked: Default::default(),
             delete: false,
@@ -358,7 +355,6 @@ impl App {
             schedule_date,
             schedule_days,
             schedule_new_cycle: approved_schedule.is_some_and(|s| s.new_cycle),
-            schedule_approval: false,
             capture_id: 0,
             capture_path: String::new(),
             capture_checked: false,
@@ -1064,7 +1060,6 @@ impl App {
             .find(|group| group.id == id)
         {
             self.group = Some(id);
-            self.scope = group.scope.unwrap_or_default();
             self.group_notes = group.notes;
             self.delete = false;
             self.select(1);
@@ -1119,16 +1114,6 @@ impl App {
                 ));
             }
         }
-        ui.collapsing("Quyền tham gia", |ui| {
-            if let Ok(scope) = core::membership::scope(&self.db) {
-                ui.label(format!("{} tài khoản và {} nhóm đang bật · {} cặp chưa cấp quyền",scope.accounts.len(),scope.inputs.len(),scope.missing));
-                ui.label("Chỉ lưu quyền nếu các tài khoản này được phép tham gia các nhóm đang bật. Quyền đăng bài được cấp riêng.");
-                if ui.add_enabled(scope.missing>0,egui::Button::new("Lưu quyền tham gia cho phạm vi đang bật")).clicked() {
-                    let result = core::membership::approve(&mut self.db,&scope);
-                    self.outcome(result,"Đã lưu quyền tham gia");
-                }
-            }
-        });
         let rows = db::groups(&self.db).unwrap_or_default();
         if let Some(g) = rows.iter().find(|g| self.group == Some(g.id)) {
             ui.separator();
@@ -1164,12 +1149,6 @@ impl App {
                         core::membership::label(&state)
                     ));
                 }
-                if ui.small_button("Thu hồi quyền tham gia nhóm").clicked() {
-                    self.outcome(
-                        core::membership::revoke(&self.db, g.id),
-                        "Đã thu hồi quyền tham gia",
-                    );
-                }
             });
             components::heading(ui, "Ghi chú");
             let note = ui.add(
@@ -1187,21 +1166,6 @@ impl App {
                         .map_err(Into::into),
                     "Đã lưu ghi chú",
                 );
-            }
-            ui.label("Bằng chứng và phạm vi quyền đăng của tài khoản đã chọn");
-            ui.text_edit_multiline(&mut self.scope);
-            if let Some(account) = self.account
-                && ui
-                    .button(format!("Xác nhận quyền cho ID {account}"))
-                    .clicked()
-            {
-                let result = db::authorize(&mut self.db, g.id, account, &self.scope);
-                self.outcome(result, "Đã lưu quyền nhóm");
-                self.refreshed = None;
-            }
-            if ui.button("Thu hồi quyền").clicked() {
-                self.outcome(db::revoke(&self.db, g.id), "Đã thu hồi quyền");
-                self.refreshed = None;
             }
             ui.checkbox(&mut self.delete, "Xác nhận xóa nhóm này");
             if ui
@@ -1664,22 +1628,8 @@ impl App {
                 ],
             );
         });
-        components::heading(ui, "Phạm vi đã duyệt");
-        let _ = ui.checkbox(
-            &mut self.schedule_new_cycle,
-            "Mở vòng mới cho từng khung đã duyệt",
-        );
-        ui.checkbox(
-            &mut self.schedule_approval,
-            "Duyệt trước nhóm có quyền và bài hợp lệ trong kho",
-        );
-        if ui
-            .add_enabled(
-                self.schedule_approval,
-                egui::Button::new("Lưu và duyệt lịch"),
-            )
-            .clicked()
-        {
+        ui.checkbox(&mut self.schedule_new_cycle, "Mở vòng mới ở mỗi khung giờ");
+        if ui.button("Lưu lịch").clicked() {
             let result = (|| -> Result<i64> {
                 let kind = match self.schedule_mode {
                     0 => scheduler::ScheduleKind::OneShot {
@@ -1703,12 +1653,11 @@ impl App {
                 self.cfg.save(&self.root)?;
                 scheduler::approve(&mut self.db, &self.cfg, kind, self.schedule_new_cycle)
             })();
-            self.outcome(result, "Đã lưu lịch đã duyệt");
+            self.outcome(result, "Đã lưu lịch");
             let _ = self.tx.send(Task::ConfigChanged);
             self.refreshed = None;
-            self.schedule_approval = false;
         }
-        if ui.button("Hủy lịch đã duyệt").clicked() {
+        if ui.button("Hủy lịch").clicked() {
             self.outcome(
                 self.db
                     .execute("UPDATE schedules SET active=0 WHERE active=1", [])
@@ -1747,14 +1696,6 @@ impl App {
                     ui.label(format!("{group} · {why}"));
                 }
             });
-            ui.collapsing(
-                "Nhóm và tài khoản thuộc phạm vi được duyệt",
-                |ui| {
-                    for (_, group, account, scope) in &review.scope {
-                        ui.label(format!("{group} · {account} · {scope}"));
-                    }
-                },
-            );
             ui.label(format!(
                 "Preset: {} · tối đa {} nhóm/lượt",
                 review.preset, review.limit
@@ -2895,7 +2836,7 @@ impl eframe::App for App {
                     self.note = "Đã lưu ảnh cửa sổ thử".into();
                     self.test_capture = Some(capture);
                 }
-                Reply::Started => self.note = "Đang gửi lượt đã duyệt…".into(),
+                Reply::Started => self.note = "Đang chạy lượt…".into(),
                 Reply::GroupImportSummary(summary) => {
                     self.note = "Đã lưu danh sách nhóm".into();
                     self.group_import_summary = Some(summary);

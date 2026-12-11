@@ -74,16 +74,6 @@ fn enabled_scope_aliases_and_pending_members_are_deduplicated() -> Result<()> {
         "UPDATE groups SET enabled=0 WHERE input LIKE '%disabled'",
         [],
     )?;
-    let reviewed = groups::scope(&db)?;
-    assert_eq!(
-        (
-            reviewed.accounts.len(),
-            reviewed.inputs.len(),
-            reviewed.missing
-        ),
-        (2, 3, 6)
-    );
-    groups::approve(&mut db, &reviewed)?;
     let mut joins = 0;
     let mut api = Mock(|req: Value| {
         assert!(matches!(req["account"].as_i64(), Some(1 | 2)));
@@ -95,7 +85,6 @@ fn enabled_scope_aliases_and_pending_members_are_deduplicated() -> Result<()> {
             -20
         };
         if req["op"] == "membership_join" {
-            assert_eq!(req["account"], 2);
             joins += 1;
             return Err(Rejection {
                 code: "pending".into(),
@@ -109,7 +98,7 @@ fn enabled_scope_aliases_and_pending_members_are_deduplicated() -> Result<()> {
     });
     groups::run(&mut db, &mut api, || {})?;
     groups::run(&mut db, &mut api, || {})?;
-    assert_eq!(joins, 2);
+    assert_eq!(joins, 1);
     assert_eq!(
         db.query_row(
             "SELECT count(*) FROM groups WHERE peer IS NOT NULL",
@@ -121,7 +110,7 @@ fn enabled_scope_aliases_and_pending_members_are_deduplicated() -> Result<()> {
     assert_eq!(
         db.query_row("SELECT count(*) FROM group_memberships", [], |r| r
             .get::<_, i64>(0))?,
-        4
+        3
     );
     assert_eq!(
         db.query_row("SELECT count(*) FROM group_permissions", [], |r| r
@@ -132,13 +121,11 @@ fn enabled_scope_aliases_and_pending_members_are_deduplicated() -> Result<()> {
 }
 
 #[test]
-fn floodwait_resume_uncertain_and_revocation_never_resend() -> Result<()> {
+fn floodwait_resume_uncertain_and_disabling_never_resend() -> Result<()> {
     let root = tempfile::tempdir()?;
     let mut db = database::connect(root.path())?;
     account(&db, 1, true)?;
     groups::import(&mut db, "@first @second")?;
-    let scope = groups::scope(&db)?;
-    groups::approve(&mut db, &scope)?;
     let observer = database::connect(root.path())?;
     let mut joined_calls = 0;
     let mut flooded = false;
@@ -162,10 +149,7 @@ fn floodwait_resume_uncertain_and_revocation_never_resend() -> Result<()> {
             .into());
         }
         if !first {
-            observer.execute(
-                "DELETE FROM group_join_permissions WHERE input LIKE '%second'",
-                [],
-            )?;
+            observer.execute("UPDATE groups SET enabled=0 WHERE input LIKE '%second'", [])?;
         }
         Ok(json!({"peer":peer,"state":"not_joined"}))
     });

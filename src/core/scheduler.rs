@@ -74,7 +74,7 @@ pub fn approve(
 ) -> Result<i64> {
     let scope = core::scope(db)?;
     if scope.is_empty() {
-        return Err("Lịch cần nhóm đã duyệt quyền".into());
+        return Err("Lịch cần tài khoản và nhóm đang bật".into());
     }
     let approved = Approved {
         kind,
@@ -111,7 +111,7 @@ pub fn active(db: &Connection) -> Result<Option<Approved>> {
     Ok(row.map(|text| serde_json::from_str(&text)).transpose()?)
 }
 
-type Pending = (i64, Approved, String, DateTime<Utc>);
+type Pending = (i64, Approved, DateTime<Utc>);
 
 fn pending(db: &Connection, config: &Config, now: DateTime<Utc>) -> Result<Option<Pending>> {
     if !config.schedule.enabled || core::blocked(db)? {
@@ -119,19 +119,18 @@ fn pending(db: &Connection, config: &Config, now: DateTime<Utc>) -> Result<Optio
     }
     let choice = db
         .query_row(
-            "SELECT id,spec,scope,last_slot FROM schedules WHERE active=1 ORDER BY id DESC LIMIT 1",
+            "SELECT id,spec,last_slot FROM schedules WHERE active=1 ORDER BY id DESC LIMIT 1",
             [],
             |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
                     r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<String>>(2)?,
                 ))
             },
         )
         .optional()?;
-    let Some((id, text, scope, last)) = choice else {
+    let Some((id, text, last)) = choice else {
         return Ok(None);
     };
     let approved: Approved = serde_json::from_str(&text)?;
@@ -141,7 +140,7 @@ fn pending(db: &Connection, config: &Config, now: DateTime<Utc>) -> Result<Optio
             last.as_deref()
                 .is_none_or(|last| slot.to_rfc3339().as_str() > last)
         })
-        .map(|slot| (id, approved, scope, slot)))
+        .map(|slot| (id, approved, slot)))
 }
 pub fn has_due(db: &Connection, config: &Config, now: DateTime<Utc>) -> Result<bool> {
     Ok(pending(db, config, now)?.is_some())
@@ -154,25 +153,11 @@ pub fn tick(
     worker: &mut dyn Telegram,
     now: DateTime<Utc>,
 ) -> Result<()> {
-    let Some((id, approved, saved, slot)) = pending(db, config, now)? else {
+    let Some((id, approved, slot)) = pending(db, config, now)? else {
         return Ok(());
     };
-    let scope = serde_json::to_string(&core::scope(db)?)?;
     let result = (|| -> Result<i64> {
         core::daily::check(db, config)?;
-        if scope != saved
-            || config.campaign.groups_per_run != approved.limit
-            || config.campaign.mode != approved.mode
-            || approved
-                .preset
-                .as_ref()
-                .is_some_and(|value| value != &config.posts.default_preset)
-            || config.general.timezone != approved.timezone
-            || config.schedule.times != approved.times
-            || config.schedule.missed_run != approved.missed
-        {
-            return Err("Phạm vi hoặc cấu hình lịch đã thay đổi, cần duyệt lại".into());
-        }
         let tx = db.transaction()?;
         if approved.new_cycle {
             tx.execute("INSERT INTO cycles(created) VALUES (?)", [now.to_rfc3339()])?;

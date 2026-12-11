@@ -61,64 +61,6 @@ pub fn import(db: &mut Connection, text: &str) -> Result<Import> {
     Ok(result)
 }
 
-#[derive(Default)]
-pub struct Scope {
-    pub accounts: Vec<i64>,
-    pub inputs: Vec<String>,
-    pub missing: usize,
-}
-
-pub fn scope(db: &Connection) -> Result<Scope> {
-    let accounts = db
-        .prepare(ACCOUNTS)?
-        .query_map([], |row| row.get(0))?
-        .collect::<rusqlite::Result<Vec<i64>>>()?;
-    let inputs = db
-        .prepare(
-            "SELECT g.input FROM groups g JOIN group_aliases l ON l.input=g.input
-        WHERE g.enabled=1 ORDER BY g.sort_order IS NULL,g.sort_order,g.id",
-        )?
-        .query_map([], |row| row.get(0))?
-        .collect::<rusqlite::Result<Vec<String>>>()?;
-    let prior: usize = db.query_row(
-        &format!(
-            "SELECT count(*) FROM group_join_permissions p JOIN groups g ON g.input=p.input
-        WHERE g.enabled=1 AND p.account IN ({ACCOUNTS})"
-        ),
-        [],
-        |row| row.get(0),
-    )?;
-    let missing = accounts
-        .len()
-        .saturating_mul(inputs.len())
-        .saturating_sub(prior);
-    Ok(Scope {
-        accounts,
-        inputs,
-        missing,
-    })
-}
-
-pub fn approve(db: &mut Connection, reviewed: &Scope) -> Result<()> {
-    let tx = db.transaction_with_behavior(Immediate)?;
-    let now = chrono::Utc::now().timestamp();
-    let mut save = tx.prepare(&format!("INSERT OR IGNORE INTO group_join_permissions SELECT ?1,?2,?3
-        WHERE ?1 IN ({ACCOUNTS}) AND EXISTS(SELECT 1 FROM group_aliases l JOIN groups g ON g.id=l.group_id WHERE l.input=?2 AND g.enabled=1)"))?;
-    for account in &reviewed.accounts {
-        for input in &reviewed.inputs {
-            save.execute(params![account, input, now])?;
-        }
-    }
-    drop(save);
-    tx.commit()?;
-    Ok(())
-}
-
-pub fn revoke(db: &Connection, group: i64) -> Result<()> {
-    db.execute("DELETE FROM group_join_permissions WHERE input IN (SELECT input FROM group_aliases WHERE group_id=?)",[group])?;
-    Ok(())
-}
-
 pub struct Job {
     pub id: i64,
     pub state: String,
@@ -172,12 +114,26 @@ fn begin(db: &mut Connection) -> Result<i64> {
     }
     tx.execute("INSERT INTO membership_jobs(state) VALUES ('running')", [])?;
     let job = tx.last_insert_rowid();
-    let count = tx.execute(&format!("INSERT INTO membership_pairs(job,account,input,authorized)
-        SELECT ?1,p.account,p.input,1 FROM group_join_permissions p JOIN group_aliases l ON l.input=p.input
-        JOIN groups g ON g.id=l.group_id AND g.input=p.input
-        LEFT JOIN group_memberships m ON m.account=p.account AND m.group_id=g.id
-        WHERE p.account IN ({ACCOUNTS}) AND g.enabled=1 AND (m.state IS NULL OR m.state!='joined')
-        ORDER BY g.sort_order IS NULL,g.sort_order,g.id,p.account"),[job])?;
+    let publishers = super::execution::publishers(&tx)?;
+    let mut count = 0;
+    for (index, group) in crate::database::groups(&tx)?.into_iter().enumerate() {
+        if !group.enabled {
+            continue;
+        }
+        let account = publishers
+            .iter()
+            .find(|a| Some(a.id) == group.account)
+            .or_else(|| publishers.get(index % publishers.len().max(1)));
+        let Some(account) = account else {
+            break;
+        };
+        count += tx.execute(
+            "INSERT INTO membership_pairs(job,account,input,authorized)
+            SELECT ?1,?2,?3,1 WHERE NOT EXISTS(SELECT 1 FROM group_memberships
+                WHERE account=?2 AND group_id=?4 AND state='joined')",
+            params![job, account.id, group.input, group.id],
+        )?;
+    }
     if count == 0 {
         tx.execute(
             "UPDATE membership_jobs SET state='complete' WHERE id=?",
@@ -344,7 +300,7 @@ pub(crate) fn label(state: &str) -> &'static str {
         "joined" => "Đã xác nhận thành viên",
         "already_joined" => "Đã là thành viên",
         "pending_approval" => "Đang chờ Telegram hoặc quản trị viên duyệt",
-        "not_authorized" => "Chưa cấp quyền tham gia cho tài khoản này",
+        "not_authorized" => "Nhóm hoặc tài khoản đã đổi trong lúc chạy",
         "invalid" => "Liên kết không hợp lệ hoặc trỏ tới người dùng/bot",
         "inaccessible" => "Không truy cập được nhóm hoặc liên kết đã hết hạn",
         "restricted" => "Telegram từ chối quyền của tài khoản",
@@ -353,8 +309,8 @@ pub(crate) fn label(state: &str) -> &'static str {
         "rate_limited" => "Telegram yêu cầu chờ (FloodWait)",
         "join_limit" => "Tài khoản đã đạt giới hạn tham gia của Telegram",
         "uncertain" | "joining" => "Chưa rõ kết quả tham gia, chỉ đối chiếu lại",
-        "conflict" => "Liên kết trùng hoặc đổi peer, cần kiểm tra lại quyền đã lưu",
-        "skipped" => "Nhóm, tài khoản hoặc quyền đã đổi",
+        "conflict" => "Liên kết trùng hoặc định danh nhóm đã đổi",
+        "skipped" => "Nhóm hoặc tài khoản đã đổi",
         _ => "Chưa xác nhận thành viên",
     }
 }
@@ -414,8 +370,8 @@ pub(crate) fn attempt(
         "uncertain"
     } else if matches!(observed, "not_joined" | "unresolved") {
         let tx = db.transaction_with_behavior(Immediate)?;
-        let allowed: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM group_join_permissions p JOIN group_aliases l ON l.input=p.input
-            JOIN groups g ON g.id=l.group_id JOIN accounts a ON a.id=p.account WHERE p.account=?1 AND p.input=?2
+        let allowed: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM group_aliases l
+            JOIN groups g ON g.id=l.group_id JOIN accounts a ON a.id=?1 WHERE l.input=?2
             AND g.id=?3 AND g.enabled=1 AND a.enabled=1 AND a.ready=1 AND a.source=?4
             AND NOT EXISTS(SELECT 1 FROM report_identity r WHERE r.account=a.id)
             AND (?5 IS NULL OR EXISTS(SELECT 1 FROM membership_jobs j WHERE j.id=?5 AND state='running'))

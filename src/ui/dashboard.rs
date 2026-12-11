@@ -53,7 +53,7 @@ impl Dashboard {
             "SELECT count(*) FROM publish_intents WHERE cycle=(SELECT MAX(id) FROM cycles) AND state='confirmed'",
         )?;
         let available = count(
-            "SELECT count(*) FROM group_permissions p JOIN groups g ON g.id=p.group_id JOIN accounts a ON a.id=p.account WHERE p.active=1 AND g.enabled=1 AND a.ready=1 AND a.enabled=1 AND NOT EXISTS(SELECT 1 FROM report_identity ri WHERE ri.account=a.id) AND NOT EXISTS(SELECT 1 FROM publish_intents i WHERE i.peer=g.peer AND i.cycle=(SELECT MAX(id) FROM cycles) AND i.state!='cancelled')",
+            "SELECT count(*) FROM groups g WHERE g.enabled=1 AND NOT EXISTS(SELECT 1 FROM publish_intents i WHERE i.peer=g.peer AND i.cycle=(SELECT MAX(id) FROM cycles) AND i.state!='cancelled')",
         )?;
         let posts = count("SELECT count(*) FROM posts")?;
         let unused = count(
@@ -129,7 +129,7 @@ impl Dashboard {
         } else if count("SELECT count(*) FROM groups WHERE enabled=1")? == 0 {
             Some((1, "Chưa có nhóm đang bật"))
         } else if eligible == 0 {
-            Some((1, "Chưa có quyền đăng cho nhóm và tài khoản đang bật"))
+            Some((0, "Chưa có tài khoản đăng bài đang bật và đã đăng nhập"))
         } else if available == 0 {
             Some((1, "Các nhóm được phép đã có kết quả trong vòng"))
         } else if selected_posts == 0 {
@@ -139,7 +139,7 @@ impl Dashboard {
         };
         let next = scheduler::next(db, cfg, Utc::now())?
             .map(|slot| cfg.local(slot).format("%H:%M · %d/%m/%Y").to_string())
-            .unwrap_or_else(|| "Chưa có lịch đã duyệt".into());
+            .unwrap_or_else(|| "Chưa lưu lịch".into());
         let post_capacity = if cfg.campaign.mode == core::Mode::SamePost && selected_posts > 0 {
             available
         } else {

@@ -227,11 +227,35 @@ pub fn save_plan(db: &Connection, plan: &Plan) -> Result<i64> {
     if plan.entries.is_empty() {
         return Err("Không có đích đủ điều kiện".into());
     }
+    let mut plan = plan.clone();
+    for entry in &mut plan.entries {
+        if entry.permission == 0 {
+            let group = entry.group_id.ok_or("Thiếu nhóm trong lượt")?;
+            let account = entry.account;
+            let allowed: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM groups g CROSS JOIN accounts a
+                WHERE g.id=?1 AND g.enabled=1 AND a.id=?2 AND a.enabled=1 AND a.ready=1
+                  AND NOT EXISTS(SELECT 1 FROM report_identity WHERE account=a.id))",
+                params![group, account],
+                |r| r.get(0),
+            )?;
+            if !allowed {
+                return Err("Nhóm hoặc tài khoản đã tắt".into());
+            }
+            db.execute(
+                "UPDATE group_permissions SET active=0 WHERE group_id=? AND active=1",
+                [group],
+            )?;
+            db.execute("INSERT INTO group_permissions(group_id,account,scope,approved_at) VALUES (?,?,'Tự phân công',?)",
+                params![group,account,Utc::now().to_rfc3339()])?;
+            entry.permission = db.last_insert_rowid();
+        }
+    }
     db.execute(
         "INSERT INTO runs(cycle,plan,state,created) VALUES (?,?,'approved',?)",
         params![
             plan.cycle,
-            serde_json::to_string(plan)?,
+            serde_json::to_string(&plan)?,
             Utc::now().to_rfc3339()
         ],
     )?;

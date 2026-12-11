@@ -472,7 +472,7 @@ fn backup_and_restore_exclude_credentials_and_preserve_posts() -> Result<()> {
 }
 
 #[test]
-fn manual_runs_use_saved_permissions_and_recheck_enabled() -> Result<()> {
+fn manual_runs_use_enabled_groups_and_recheck_enabled() -> Result<()> {
     let root = tempfile::tempdir()?;
     let mut cfg = Config::load(root.path())?;
     cfg.telegram.api_id = 123;
@@ -497,10 +497,6 @@ fn manual_runs_use_saved_permissions_and_recheck_enabled() -> Result<()> {
     let review = core::daily::review(&mut db, &cfg)?;
     assert_eq!(review.plan.entries[0].peer, -22);
     assert!(core::daily::prepare(&mut db, &cfg).is_ok());
-    cfg.campaign.groups_per_run = 2;
-    assert!(core::daily::approve(&mut db, &cfg, &review).is_err());
-    cfg.campaign.groups_per_run = 1;
-    core::daily::approve(&mut db, &cfg, &review)?;
     drop(db);
     let mut db = db::connect(root.path())?;
     db::List::Accounts.enable(&mut db, &[31], false)?;
@@ -508,7 +504,6 @@ fn manual_runs_use_saved_permissions_and_recheck_enabled() -> Result<()> {
     assert!(account.ready && !account.enabled);
     assert!(core::daily::prepare(&mut db, &cfg).is_err());
     db::List::Accounts.enable(&mut db, &[31], true)?;
-    assert!(core::daily::scope_approved(&db, &cfg)?);
     let _lock = core::lock(root.path())?;
     let first = core::daily::prepare(&mut db, &cfg)?;
     db::List::Groups.enable(&mut db, &[2], false)?;
@@ -518,9 +513,7 @@ fn manual_runs_use_saved_permissions_and_recheck_enabled() -> Result<()> {
     let second = core::daily::prepare(&mut db, &cfg)?;
     assert_eq!(db::plan(&db, second)?.0.entries[0].peer, -21);
     db::authorize(&mut db, 1, 31, "Thông báo nội bộ đã duyệt")?;
-    assert!(core::daily::scope_approved(&db, &cfg)?);
     db::authorize(&mut db, 1, 31, "Phạm vi mới")?;
-    assert!(!core::daily::scope_approved(&db, &cfg)?);
     assert!(core::daily::prepare(&mut db, &cfg).is_ok());
     Ok(())
 }
@@ -777,7 +770,7 @@ fn layouts_reflow_and_validate_custom_geometry() -> Result<()> {
 }
 
 #[test]
-fn start_checks_and_joins_only_the_ten_planned_unresolved_groups() -> Result<()> {
+fn start_joins_only_the_ten_planned_public_groups_without_separate_join_grants() -> Result<()> {
     let root = tempfile::tempdir()?;
     let mut cfg = Config::load(root.path())?;
     cfg.telegram.api_id = 123;
@@ -794,15 +787,6 @@ fn start_checks_and_joins_only_the_ten_planned_unresolved_groups() -> Result<()>
         .collect::<Vec<_>>()
         .join("\n");
     core::membership::import(&mut db, &list)?;
-    let scope = core::membership::scope(&db)?;
-    core::membership::approve(&mut db, &scope)?;
-    let ids = db::groups(&db)?
-        .into_iter()
-        .map(|group| group.id)
-        .collect::<Vec<_>>();
-    for id in ids {
-        db::authorize(&mut db, id, 31, "Fixture permission for the test")?;
-    }
     let preview = core::preview_daily(&db, &cfg, Utc::now())?;
     assert_eq!(preview.entries.len(), 10);
     assert!(preview.entries.iter().all(|entry| entry.peer == 0));
@@ -846,6 +830,42 @@ fn start_checks_and_joins_only_the_ten_planned_unresolved_groups() -> Result<()>
     assert_eq!(
         report::publications(&db, &cfg, None, Some(run))?[0].account,
         "Publisher"
+    );
+    Ok(())
+}
+
+#[test]
+fn start_joins_private_invites_without_an_app_grant() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut cfg = Config::load(root.path())?;
+    cfg.telegram.api_id = 123;
+    cfg.telegram.api_hash = "0123456789abcdef0123456789abcdef".into();
+    cfg.posts.default_preset = "plain".into();
+    cfg.capture.enabled = false;
+    let mut db = fixture(root.path())?;
+    db.execute("DELETE FROM group_permissions", [])?;
+    db.execute("DELETE FROM groups", [])?;
+    core::membership::import(&mut db, "https://t.me/+PrivateFixture")?;
+    let run = core::workflow::prepare(&mut db, &cfg)?;
+    let mut telegram = Mock::default();
+    telegram
+        .replies
+        .push_back(Ok(json!({"state":"unresolved"})));
+
+    telegram.replies.push_back(Err(bg_pr3a::ipc::Rejection {
+        code: "pending".into(),
+        seconds: None,
+    }
+    .into()));
+    core::workflow::advance(root.path(), &mut db, &cfg, &mut telegram, run, None)?;
+
+    assert_eq!(telegram.calls.len(), 2);
+    assert_eq!(telegram.calls[1]["op"], "membership_join");
+    assert_eq!(telegram.calls[0]["op"], "membership_check");
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM publish_intents", [], |r| r
+            .get::<_, i64>(0))?,
+        0
     );
     Ok(())
 }

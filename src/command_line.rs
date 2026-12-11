@@ -309,11 +309,14 @@ fn run_cli() -> Result<()> {
                 return Err("Đọc bản xem trước và dùng --confirm để phê duyệt".into());
             }
             let plan: core::Plan = serde_json::from_slice(&std::fs::read(plan)?)?;
-            let regenerated = core::preview(&db, &cfg, plan.created)?;
+            let tx = db.transaction()?;
+            let regenerated = core::preview(&tx, &cfg, plan.created)?;
             if serde_json::to_value(&regenerated)? != serde_json::to_value(&plan)? {
                 return Err("Bản xem trước đã thay đổi. Tạo và kiểm tra lại.".into());
             }
-            output(&json!({"approved_run":db::save_plan(&db,&plan)?}))?;
+            let run = db::save_plan(&tx, &plan)?;
+            tx.commit()?;
+            output(&json!({"approved_run":run}))?;
         }
         Action::Start { approved_run } => {
             let _guard = core::lock(&root)?;

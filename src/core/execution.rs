@@ -60,11 +60,27 @@ pub fn lock(root: &Path) -> Result<File> {
         .map_err(|_| "Đang có tác vụ Telegram hoặc lượt chạy khác")?;
     Ok(f)
 }
+pub(crate) fn publishers(db: &Connection) -> Result<Vec<db::Account>> {
+    let report: Option<i64> = db
+        .query_row(
+            "SELECT account FROM report_identity WHERE slot=1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(db::accounts(db)?
+        .into_iter()
+        .filter(|a| a.enabled && a.ready && Some(a.id) != report)
+        .collect())
+}
+
 pub fn scope(db: &Connection) -> Result<Vec<i64>> {
-    let mut stmt=db.prepare("SELECT p.id FROM group_permissions p JOIN groups g ON g.id=p.group_id JOIN accounts a ON a.id=p.account
-        WHERE p.active=1 AND g.enabled=1 AND a.ready=1 AND a.enabled=1 AND NOT EXISTS(SELECT 1 FROM report_identity WHERE account=a.id) ORDER BY p.id")?;
-    Ok(stmt
-        .query_map([], |r| r.get(0))?
+    if publishers(db)?.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(db
+        .prepare("SELECT id FROM groups WHERE enabled=1 ORDER BY id")?
+        .query_map([], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?)
 }
 pub fn preview(db: &Connection, config: &Config, now: DateTime<Utc>) -> Result<Plan> {
@@ -102,11 +118,10 @@ fn preview_for(
         JOIN presets ON presets.id=p.preset WHERE (?1 IS NULL OR p.preset=?1) AND NOT EXISTS (SELECT 1 FROM publish_intents i JOIN post_versions used ON used.id=i.version WHERE used.post=p.id AND i.state!='cancelled') ORDER BY p.id")?;
     let mut posts = stmt.query([preset])?;
     let mut next = None;
-    for group in db::groups(db)? {
+    let publishers = publishers(db)?;
+    for (index, group) in db::groups(db)?.into_iter().enumerate() {
         let excluded = if !group.enabled {
             "Đã tắt"
-        } else if group.account.is_none() {
-            "Chưa xác nhận quyền đăng"
         } else if group.peer.is_some()
             && db::used_in_cycle(db, cycle, group.peer.unwrap_or_default())?
         {
@@ -123,15 +138,25 @@ fn preview_for(
             ));
             continue;
         }
-        let permitted=db.query_row("SELECT a.id,a.title,p.id,p.scope FROM group_permissions p JOIN accounts a ON a.id=p.account WHERE p.group_id=? AND p.active=1 AND a.ready=1 AND a.enabled=1 AND NOT EXISTS(SELECT 1 FROM report_identity WHERE account=a.id)",
-            [group.id],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?))).optional()?;
-        let Some((account, account_title, permission, scope)) = permitted else {
+        let account = publishers
+            .iter()
+            .find(|a| Some(a.id) == group.account)
+            .or_else(|| publishers.get(index % publishers.len().max(1)));
+        let Some(account) = account else {
             result.excluded.push((
                 super::group_label(&group.input, &group.title),
-                "Tài khoản chưa sẵn sàng".into(),
+                "Chưa có tài khoản đang bật và đã đăng nhập".into(),
             ));
             continue;
         };
+        let permission = db
+            .query_row(
+                "SELECT id FROM group_permissions WHERE group_id=? AND account=? AND active=1",
+                params![group.id, account.id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(0);
         if next.is_none() || config.campaign.mode == Mode::DifferentPostPerGroup {
             let Some(row) = posts.next()? else {
                 result.excluded.push((
@@ -154,10 +179,10 @@ fn preview_for(
             peer: group.peer.unwrap_or(0),
             group_id: Some(group.id),
             group: super::group_label(&group.input, &group.title),
-            account,
-            account_title,
+            account: account.id,
+            account_title: account.title.clone(),
             permission,
-            scope,
+            scope: "Tài khoản và nhóm đang bật".into(),
             version: *version,
             post: post.title.clone(),
             preset: post.preset.clone(),
