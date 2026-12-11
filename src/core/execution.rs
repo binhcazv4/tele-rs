@@ -66,11 +66,19 @@ pub fn scope(db: &Connection) -> Result<Vec<i64>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 pub fn preview(db: &Connection, config: &Config, now: DateTime<Utc>) -> Result<Plan> {
-    preview_for(db, config, now, None)
+    preview_for(db, config, now, None, true)
 }
 
 pub fn preview_daily(db: &Connection, config: &Config, now: DateTime<Utc>) -> Result<Plan> {
-    preview_for(db, config, now, Some(&config.posts.default_preset))
+    preview_for(db, config, now, Some(&config.posts.default_preset), true)
+}
+
+pub(crate) fn preview_dashboard(
+    db: &Connection,
+    config: &Config,
+    now: DateTime<Utc>,
+) -> Result<Plan> {
+    preview_for(db, config, now, Some(&config.posts.default_preset), false)
 }
 
 fn preview_for(
@@ -78,6 +86,7 @@ fn preview_for(
     config: &Config,
     now: DateTime<Utc>,
     preset: Option<&str>,
+    hash_attachments: bool,
 ) -> Result<Plan> {
     let cycle = db::current_cycle(db)?;
     let mut result = Plan {
@@ -126,7 +135,11 @@ fn preview_for(
             };
             let post: PostData = serde_json::from_str(&row.get::<_, String>(1)?)?;
             let rendered = render(&row.get::<_, String>(2)?, &post)?;
-            let hashes = media_hashes(&rendered)?;
+            let hashes = if hash_attachments {
+                media_hashes(&rendered)?
+            } else {
+                Vec::new()
+            };
             next = Some((row.get::<_, i64>(0)?, post, rendered, hashes));
         }
         let (version, post, rendered, hashes) = next.as_ref().unwrap();

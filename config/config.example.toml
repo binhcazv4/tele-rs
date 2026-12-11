@@ -25,6 +25,8 @@ times = ["09:00:00"]
 missed_run = "skip"
 
 [capture]
+umbriel_output = "auto"
+full_output = false
 enabled = true
 mode = "individual_composite"
 windows_per_batch = 5
@@ -55,6 +57,9 @@ gap_logical_px = 6
 reuse_existing = true
 custom_layouts = []
 custom_name = ""
+umbriel_scrolling = false
+umbriel_workspace = "BG_PR3A"
+umbriel_fixed_width = 0
 
 [logging]
 level = "info"

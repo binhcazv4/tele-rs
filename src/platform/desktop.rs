@@ -1,9 +1,14 @@
 mod control;
+#[cfg(target_os = "linux")]
+mod output_capture;
+#[cfg(target_os = "linux")]
+mod scrolling;
+#[cfg(target_os = "linux")]
+mod wayland_capture;
 use crate::{Result, core::Config, database, platform};
 pub use control::{Monitor, Operation, monitors};
 use rusqlite::Connection;
 use serde::Serialize;
-#[cfg(windows)]
 use std::io::Read;
 use std::{
     ffi::OsString,
@@ -272,7 +277,6 @@ fn powershell(script: &str) -> Command {
     command
 }
 
-#[cfg(windows)]
 fn output(command: &mut Command, timeout: Duration) -> Result<Vec<u8>> {
     let file = tempfile::tempfile()?;
     platform::background(command);
@@ -571,15 +575,81 @@ pub fn manage(
 
 #[cfg(target_os = "linux")]
 pub fn screenshot(
-    _profile: &Profile,
-    _expected_title: &str,
-    _path: &Path,
-    _config: &crate::core::Capture,
-) -> Result<()> {
-    Err(
-        "Chưa xác minh được capture riêng cửa sổ trên Umbriel. Dùng ảnh đã đối chiếu thủ công."
-            .into(),
-    )
+    profile: &Profile,
+    expected_title: &str,
+    path: &Path,
+    config: &crate::core::Capture,
+) -> Result<&'static str> {
+    let checked = || -> Result<control::Window> {
+        let window = control::checked(profile)?.ok_or("Không tìm thấy cửa sổ của profile")?;
+        if expected_title.is_empty()
+            || ![
+                expected_title.to_owned(),
+                format!("{expected_title} - Telegram"),
+                format!("{expected_title} – Telegram"),
+            ]
+            .contains(&window.title)
+            || window.minimized
+        {
+            return Err("Cửa sổ đã đổi nhóm hoặc đang thu nhỏ".into());
+        }
+        Ok(window)
+    };
+    let target = checked()?;
+    let (image, backend) = if config.mode == crate::core::CaptureMode::ScreenLayout {
+        if config.umbriel_output != "auto" && config.umbriel_output != target.output {
+            return Err("Cửa sổ đã đối chiếu nằm trên màn hình khác".into());
+        }
+        (
+            output_capture::capture(&target, config.full_output)?,
+            if config.full_output {
+                "umbriel_full_output"
+            } else {
+                "umbriel_output_region"
+            },
+        )
+    } else {
+        match wayland_capture::capture(&target.id) {
+            Ok(image) => (image, "wayland_toplevel"),
+            Err(native) => (
+                output_capture::capture(&target, false)
+                    .map_err(|region| format!("Chụp riêng: {native}. Chụp vùng: {region}"))?,
+                "umbriel_output_region",
+            ),
+        }
+    };
+    if !control::same_identity(&target, &checked()?) {
+        return Err("Cửa sổ đã đổi trong lúc chụp".into());
+    }
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut encoded, image::ImageFormat::Png)?;
+    crate::core::atomic(path, &encoded.into_inner())?;
+    Ok(backend)
+}
+
+#[cfg(target_os = "linux")]
+pub fn capture_diagnostics() -> serde_json::Value {
+    use serde_json::json;
+    let grim = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .any(|dir| dir.join("grim").is_file());
+    let ipc = control::umbriel_socket().is_some();
+    let outputs = ipc
+        .then(|| control::request(json!({"cmd":"outputs"})).ok())
+        .flatten()
+        .and_then(|rows| {
+            rows.as_array().map(|rows| {
+                rows.iter().map(|row| json!({
+            "name":row["name"], "position":row["position"], "logical_size":row["logical_size"],
+            "scale":row["scale"], "transform":row["transform"]
+        })).collect::<Vec<_>>()
+            })
+        });
+    json!({
+        "umbriel_ipc":ipc, "outputs":outputs,
+        "toplevel_protocols":wayland_capture::supports_toplevel().unwrap_or(false),
+        "grim_detected":grim, "state_capabilities":"requires_confirmed_capture",
+        "identity_relation":"Umbriel IPC extForeignIdentifier"
+    })
 }
 
 #[cfg(windows)]
@@ -588,7 +658,7 @@ pub fn screenshot(
     expected_title: &str,
     path: &Path,
     config: &crate::core::Capture,
-) -> Result<()> {
+) -> Result<&'static str> {
     if config.mode == crate::core::CaptureMode::ScreenLayout {
         return Err(
             "Chụp chung chưa xác minh được vùng màn hình. Dùng chụp riêng hoặc gắn ảnh thủ công."
@@ -615,7 +685,7 @@ pub fn screenshot(
         .env("BG_PR3A_WINDOW_OUTPUT", path);
     output(&mut command, Duration::from_secs(15))
         .map_err(|_| "Không xác nhận hoặc chụp được đúng cửa sổ Telegram bằng Win32")?;
-    Ok(())
+    Ok("win32_printwindow")
 }
 
 #[cfg(test)]

@@ -8,6 +8,14 @@ use chrono::Utc;
 use eframe::egui::{self, Color32, RichText};
 use rusqlite::{Connection, OptionalExtension};
 
+struct QueueRow {
+    account: String,
+    group: String,
+    post: String,
+    state: String,
+    evidence: String,
+}
+
 #[derive(Default)]
 pub(super) struct Dashboard {
     cards: [Metric; 9],
@@ -18,6 +26,8 @@ pub(super) struct Dashboard {
     queued: i64,
     last: String,
     blocker: Option<(usize, &'static str)>,
+    shown_run: Option<i64>,
+    rows: Vec<QueueRow>,
 }
 
 impl Dashboard {
@@ -132,6 +142,43 @@ impl Dashboard {
         } else {
             selected_posts
         };
+        let shown_run = last
+            .as_ref()
+            .filter(|(_, state, _)| {
+                matches!(
+                    state.as_str(),
+                    "running" | "partial" | "completed" | "interrupted" | "stopped" | "failed"
+                )
+            })
+            .map(|(id, _, _)| *id);
+        let mut rows = Vec::new();
+        if let Some(id) = shown_run {
+            let (plan, _) = db::plan(db, id)?;
+            let mut details = db.prepare("SELECT i.state, coalesce(c.path,'') FROM publish_intents i LEFT JOIN captures c ON c.intent=i.id WHERE i.run=? AND i.peer=?")?;
+            for entry in plan.entries {
+                let (state, evidence) = details
+                    .query_row([id, entry.peer], |row| Ok((row.get(0)?, row.get(1)?)))
+                    .optional()?
+                    .unwrap_or_else(|| ("pending".into(), String::new()));
+                rows.push(QueueRow {
+                    account: entry.account_title,
+                    group: entry.group,
+                    post: entry.post,
+                    state,
+                    evidence,
+                });
+            }
+        } else if let Ok(queue) = core::preview_dashboard(db, cfg, Utc::now()) {
+            for entry in queue.entries {
+                rows.push(QueueRow {
+                    account: entry.account_title,
+                    group: entry.group,
+                    post: entry.post,
+                    state: "pending".into(),
+                    evidence: String::new(),
+                });
+            }
+        }
         Ok(Self {
             cards,
             next,
@@ -145,6 +192,8 @@ impl Dashboard {
                 .map(|(id, state, _)| format!("Lượt {id} · {}", super::local_state(&state)))
                 .unwrap_or_default(),
             blocker,
+            shown_run,
+            rows,
         })
     }
 }
@@ -160,22 +209,91 @@ impl App {
     }
 
     pub(super) fn dashboard(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::top("module-rail")
+            .frame(
+                egui::Frame::new()
+                    .fill(Color32::BLACK)
+                    .inner_margin(egui::Margin::symmetric(14, 8)),
+            )
+            .show(ctx, |ui| {
+                let modules = [0, 1, 2, 6, 7, 4];
+                if ctx.screen_rect().height() < 560. && ui.available_width() < 900. {
+                    ui.columns(modules.len(), |columns| {
+                        for (ui, id) in columns.iter_mut().zip(modules) {
+                            let title = MODULES[id].1;
+                            let count = self.metrics.cards[id].count;
+                            let label = if id == 4 {
+                                title.to_owned()
+                            } else {
+                                format!("{title}\n{count:02}")
+                            };
+                            let color = bento::COLORS[id];
+                            let active = self.inspector && self.node == Some(id);
+                            if ui
+                                .add_sized(
+                                    [ui.available_width(), 48.],
+                                    egui::Button::new(RichText::new(label).size(12.).color(color))
+                                        .fill(if active {
+                                            color.gamma_multiply(0.17)
+                                        } else {
+                                            bento::CARD
+                                        })
+                                        .stroke(egui::Stroke::new(
+                                            if active { 3. } else { 2. },
+                                            color.gamma_multiply(if active { 1. } else { 0.55 }),
+                                        )),
+                                )
+                                .clicked()
+                            {
+                                self.select(id);
+                            }
+                        }
+                    });
+                } else {
+                    bento::row(ui, &modules, |ui, id| {
+                        if id == 4 {
+                            if bento::schedule(
+                                ui,
+                                &self.metrics.next,
+                                if self.cfg.schedule.enabled {
+                                    "Đã bật"
+                                } else {
+                                    "Đã tắt"
+                                },
+                                self.inspector && self.node == Some(id),
+                            ) {
+                                self.select(id);
+                            }
+                        } else if bento::metric_card(
+                            ui,
+                            id,
+                            &self.metrics.cards[id],
+                            self.inspector && self.node == Some(id),
+                            76.,
+                        ) {
+                            self.select(id);
+                        }
+                    });
+                }
+            });
         if self.inspector
             && let Some(selected) = self.node
         {
             let available = ctx.screen_rect().width();
             let max_width = (available * 0.52).min(690.);
             let min_width = 245_f32.min(max_width);
-            let panel = egui::SidePanel::right("inspector")
+            let saved_width = self.cfg.ui.inspector_width;
+            let default_width = if (saved_width - 340.).abs() < 1. {
+                available * 0.35
+            } else {
+                saved_width.min(available * 0.45)
+            }
+            .clamp(min_width, max_width);
+            let viewport_band = (available / 160.).floor() as u32;
+            let panel = egui::SidePanel::right(egui::Id::new(("inspector", viewport_band)))
                 .resizable(true)
                 .width_range(min_width..=max_width)
-                .default_width(
-                    self.cfg
-                        .ui
-                        .inspector_width
-                        .min(available * 0.34)
-                        .max(min_width),
-                )
+                .default_width(default_width)
                 .frame(
                     egui::Frame::new()
                         .fill(Color32::from_gray(8))
@@ -184,7 +302,11 @@ impl App {
                 )
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("INSPECTOR").size(9.).color(bento::MUTED));
+                        ui.label(
+                            RichText::new("Thiết lập mô-đun")
+                                .size(11.)
+                                .color(bento::MUTED),
+                        );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
                                 .small_button("‹")
@@ -235,7 +357,14 @@ impl App {
                             _ => self.publication_log(ui),
                         });
                 });
-            if ctx.input(|i| i.pointer.any_released()) && available > 920. {
+            if ctx.input(|i| {
+                i.pointer.any_down()
+                    && i.pointer.delta().x != 0.
+                    && i.pointer
+                        .interact_pos()
+                        .is_some_and(|pos| (pos.x - panel.response.rect.left()).abs() <= 5.)
+            }) && available > 920.
+            {
                 self.cfg.ui.inspector_width = panel.response.rect.width().clamp(245., 690.);
             }
         }
@@ -263,34 +392,81 @@ impl App {
                 egui::ScrollArea::vertical()
                     .auto_shrink(false)
                     .show(ui, |ui| {
-                        for (row, height) in [(&[0, 1][..], 96.), (&[2, 6, 7][..], 87.)] {
-                            bento::row(ui, row, |ui, id| {
-                                if bento::metric_card(
-                                    ui,
-                                    id,
-                                    &self.metrics.cards[id],
-                                    self.inspector && self.node == Some(id),
-                                    height,
-                                ) {
-                                    self.select(id);
-                                }
-                            });
-                        }
-                        if bento::schedule(
-                            ui,
-                            &self.metrics.next,
-                            if self.cfg.schedule.enabled {
-                                "Đã bật"
-                            } else {
-                                "Đã tắt"
-                            },
-                            self.inspector && self.node == Some(4),
-                        ) {
-                            self.select(4);
-                        }
                         self.command_center(ui, pinned);
+                        self.work_area(ui);
                     });
             });
+    }
+
+    fn work_area(&mut self, ui: &mut egui::Ui) {
+        bento::frame(false, bento::ACCENT).show(ui, |ui| {
+            ui.set_min_width((ui.available_width() - 4.).max(0.));
+            ui.horizontal_wrapped(|ui| {
+                ui.heading(if let Some(run) = self.metrics.shown_run {
+                    format!("Lượt #{run}")
+                } else {
+                    "Hàng đợi sắp tới".into()
+                });
+                ui.label(format!("{} mục", self.metrics.rows.len()));
+                if ui.small_button("Đối soát và lịch sử").clicked() {
+                    self.select(8);
+                }
+            });
+            if self.metrics.rows.is_empty() {
+                super::components::empty(
+                    ui,
+                    self.metrics
+                        .blocker
+                        .map_or("Chưa có mục trong hàng đợi.", |(_, message)| {
+                            message
+                        }),
+                );
+            }
+            let columns = ui.available_width() > 640.;
+            if columns && !self.metrics.rows.is_empty() {
+                ui.separator();
+                ui.columns(4, |cells| {
+                    for (ui, title) in
+                        cells
+                            .iter_mut()
+                            .zip(["Nhóm", "Tài khoản", "Bài", "Trạng thái"])
+                    {
+                        ui.label(RichText::new(title).small().color(bento::MUTED));
+                    }
+                });
+            }
+            for index in 0..self.metrics.rows.len() {
+                let row = &self.metrics.rows[index];
+                let evidence = row.evidence.clone();
+                let group = format!("{:02}  {}", index + 1, row.group);
+                let account = row.account.clone();
+                let post = row.post.clone();
+                let state = super::local_state(&row.state).to_owned();
+                ui.separator();
+                if columns {
+                    ui.columns(4, |cells| {
+                        cells[0].add(egui::Label::new(RichText::new(group).strong()).truncate());
+                        cells[1].add(egui::Label::new(account).truncate());
+                        cells[2].add(egui::Label::new(post).truncate());
+                        cells[3].horizontal(|ui| {
+                            if !evidence.is_empty() {
+                                self.avatar(ui, &evidence);
+                            }
+                            ui.label(state);
+                        });
+                    });
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        if !evidence.is_empty() {
+                            self.avatar(ui, &evidence);
+                        }
+                        ui.label(RichText::new(group).strong());
+                        ui.label(format!("{account} · {post}"));
+                        ui.label(state);
+                    });
+                }
+            }
+        });
     }
 
     fn run_actions(&mut self, ui: &mut egui::Ui, width: f32) {

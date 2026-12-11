@@ -495,8 +495,12 @@ fn run_cli() -> Result<()> {
                 }
                 Ok(result)
             });
+            #[cfg(target_os = "linux")]
+            let capture_diagnostics = platform::desktop::capture_diagnostics();
+            #[cfg(windows)]
+            let capture_diagnostics = serde_json::Value::Null;
             output(
-                &json!({"app":"BG_PR3A","version":env!("CARGO_PKG_VERSION"),"commit":env!("BG_PR3A_BUILD_COMMIT"),"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"display":platform::display_server(),"database":"ok",
+                &json!({"capture_diagnostics": capture_diagnostics,"app":"BG_PR3A","version":env!("CARGO_PKG_VERSION"),"commit":env!("BG_PR3A_BUILD_COMMIT"),"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"display":platform::display_server(),"database":"ok",
                 "desktop":platform::desktop_executable(Path::new(&cfg.telegram.profiles_directory),&cfg.telegram.executable),
                 "api_configured":cfg.telegram.api_configured(),"capture_backend":platform::desktop::capability(),
                 "worker":worker.as_ref().map_err(ToString::to_string)}),

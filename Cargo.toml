@@ -1,6 +1,6 @@
 [package]
 name = "bg_pr3a"
-version = "2.2.0"
+version = "2.3.0"
 edition = "2024"
 default-run = "bg_pr3a"
 rust-version = "1.88"
@@ -32,6 +32,9 @@ strip = true
 lto = "thin"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["event"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 ksni = { version = "0.3.3", features = ["blocking"] }
 tokio = { version = "1", features = ["rt", "net", "time"] }
 

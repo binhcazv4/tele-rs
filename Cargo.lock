@@ -265,7 +265,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "bg_pr3a"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "ab_glyph",
  "arboard",
@@ -282,6 +282,7 @@ dependencies = [
  "qrcode",
  "rfd",
  "rusqlite",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "sha2",
@@ -290,6 +291,8 @@ dependencies = [
  "toml",
  "tray-icon",
  "url",
+ "wayland-client",
+ "wayland-protocols",
 ]
 
 [[package]]

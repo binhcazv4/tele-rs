@@ -1,8 +1,8 @@
 {
-  "spec_version": "2.2.0",
+  "spec_version": "2.3.0",
   "project": "BG_PR3A",
   "language": "vi-VN",
-  "agent_instruction": "Đặc tả này thay thế các prompt UI và yêu cầu triển khai trước. Đọc repo hiện tại, bảo toàn chức năng đang hoạt động, trực tiếp sửa code, test, build và đóng gói. Không dừng ở mockup. Tự quyết định chi tiết kỹ thuật nhỏ, không hỏi lại thông tin hay xác nhận quyền đã được cung cấp trong phạm vi được phép. Không vượt quyền hệ thống, sandbox hoặc cơ chế bảo vệ Telegram. Chỉ xuất bản tới nhóm và tài khoản được ủy quyền; không gửi thật trong CI. Ưu tiên một lần thiết lập, mỗi ngày một nút, ít tài nguyên, không AI runtime. Bản 2.1 ưu tiên layout desktop tại ui.desktop_layout_reference; thay thế các minh họa dashboard vòng tròn lớn trước đó. Không thay đổi nghiệp vụ chỉ vì chỉnh UI. Bản 2.1.1 giữ nguyên layout desktop V2.1 và bổ sung bản vá SQLite Windows, chế độ GUI không console, nút mở nhanh cửa sổ Telegram Desktop và kiểm thử Capture/Report độc lập. Các mục mới có ưu tiên nếu xung đột. Không thực hiện gửi thử thật trong CI. Bản 2.2.0 là bản đặc tả hợp nhất; các mục đã chỉnh và patch_2_2_0 được ưu tiên so với hướng dẫn lịch sử. Giữ Bento, nút Bắt đầu vừa phải và khu vực từng bước thu gọn. Quản lý cửa sổ/capture tự động chỉ nhắm Windows và Linux Umbriel Wayland. Không thêm cơ chế restart/kill tự động; luôn tái sử dụng instance đúng profile. Đọc source, sửa thật, kiểm thử, đóng gói; không tự nhận đã test native khi chưa có môi trường.",
+  "agent_instruction": "Đặc tả hợp nhất 2.3.0, dựa trên JSON 2.2.0. patch_2_3_0 và các trường UI mới có ưu tiên cao nhất; các patch cũ giữ hiệu lực cho phần không xung đột. Đọc source và git diff hiện tại, bảo toàn các sửa local hợp lệ, tái sử dụng Rust/egui, worker, SQLite, IPC, orchestration. Không viết lại app. Hoàn thiện native Scrolling, capture Umbriel và redesign thực sự cả sáu Inspector + dashboard. Không sửa compositor nếu giao thức hiện có đáp ứng. Ưu tiên cargo check/test/build riêng binary Linux local, không chờ đóng gói đa nền tảng mỗi lần chỉnh. Không tự nhận test native nếu chưa chạy; GUI screenshot thật là tiêu chí nghiệm thu. Chỉ xử lý tài khoản/nhóm được ủy quyền, không gửi thật trong CI, không AI runtime, không bypass quyền hệ thống/Telegram, không restart hoặc kill tự động. Giữ session, config, lịch sử và bản vá Windows; không lộ secret. Không yêu cầu người dùng cung cấp lại thông tin đã có; khi capability thiếu, báo đúng giới hạn và cách kiểm tra.",
   "scope": {
     "purpose": "Quản lý lịch xuất bản nội dung đã được phép trong các nhóm Telegram, quản lý tài khoản, preset, tiến độ, bằng chứng và nhật ký.",
     "must_have": [
@@ -83,15 +83,35 @@
       "button_border_logical_px": 1.5,
       "button_hover_border_logical_px": 2,
       "input_border_logical_px": 1.5,
-      "inspector_separator_logical_px": 2
+      "inspector_separator_logical_px": 2,
+      "font_body_logical_px": [
+        13,
+        15
+      ],
+      "font_section_logical_px": [
+        15,
+        17
+      ],
+      "font_title_logical_px": [
+        18,
+        22
+      ],
+      "font_metric_logical_px": [
+        28,
+        36
+      ],
+      "spacing_logical_px": [
+        8,
+        12
+      ]
     },
-    "reference": "Bento Grid + Command Center desktop: bố cục hình chữ nhật linh hoạt, vùng vận hành khoảng 70% và Inspector bên phải khoảng 30%. Vòng tiến độ nhỏ bên cạnh số liệu, không dùng vòng tròn lớn làm chủ đạo. Bỏ node canvas.",
+    "reference": "Dashboard mới: 6 module điều hướng/thống kê phía trên toàn chiều rộng; bên dưới là Command Center và vùng vận hành động bên trái, Inspector bên phải. Không giữ bố cục 2+3 cũ trên desktop rộng.",
     "layout": {
-      "top": "Thanh tiêu đề BG_PR3A, trạng thái worker, Ctrl+K, Cấu hình; hàng link một dòng + Dán + Thêm + toggle Tự tham gia mặc định bật trong phạm vi đã duyệt.",
-      "center": "Vùng vận hành bên trái khoảng 2/3 chiều rộng: hàng 1 hai card lớn Tài khoản và Nhóm; hàng 2 ba card nhỏ Kho bài, Chụp ảnh, Báo cáo; hàng 3 một thanh Lịch chạy toàn chiều rộng; hàng 4 Command Center toàn chiều rộng. Dùng layout responsive, không dùng tọa độ tuyệt đối. Không sidebar trái, tab chính hay canvas.",
-      "right": "Inspector luôn nằm bên phải theo mặc định, khoảng 30% chiều rộng (320–420 logical px tùy cửa sổ); kéo giãn/thu gọn chủ động; click module thay nội dung. Không tự biến mất khi chuyển module hoặc khi mở app. Nhớ scroll/filter. Có thể mở rộng khi soạn bài hoặc quản lý danh sách dài.",
-      "bottom": "Log theo ngày, thu gọn mặc định, kéo chiều cao; status bar luôn hiện.",
-      "responsive": "Trên desktop rộng giữ bố cục 2 card + 3 card + thanh lịch + Command Center và Inspector. Khi hẹp, giảm số cột theo diện tích thực tế; Inspector vẫn có thể truy cập, không tự thay thành dashboard toàn màn hình chỉ có vòng tròn. Scroll nếu cần, kiểm tra DPI và chữ tiếng Việt. Dùng scroll riêng cho nội dung Inspector và vùng Bento; footer không bị đẩy khỏi viewport; nếu cửa sổ hẹp thì wrap/reflow nút, label có ellipsis/tooltip hoặc wrap. Không tạo scroll ngang cho toàn cửa sổ. Không ép chiều cao card hoặc panel làm cắt nút."
+      "top": "Header BG_PR3A, trạng thái thật, Ctrl+K, Cấu hình; toolbar link compact với Dán/Thêm và tự tham gia chỉ trong scope đã duyệt. Module rail ngay dưới toolbar, 6 thẻ cùng hàng ở desktop đủ rộng.",
+      "center": "Vùng trái 65%: Command Center compact trên cùng, hàng đợi/tiến độ/kết quả động chiếm phần còn lại, không bỏ trắng vô cớ. Có thể mở lịch sử, chi tiết run và manual steps trong vùng này.",
+      "right": "Inspector khoảng 35%, draggable splitter, clamp theo viewport, scroll riêng; khi hẹp mở dạng panel toàn chiều rộng trong cùng cửa sổ, có nút quay lại. Không tạo sidebar trái hoặc tab chính thừa.",
+      "bottom": "Footer cố định, log thu gọn, trạng thái worker, phiên bản; không đẩy footer hoặc nút chạy ra ngoài.",
+      "responsive": "6 card nếu đủ chiều rộng thực; giảm thành 3x2 hoặc 2x3 chỉ ở viewport hẹp. Không dùng tọa độ cố định. Header, card rail, content và footer phân bổ từ available_size; reflow theo DPI/font, scroll dọc độc lập, không scroll ngang toàn app. Start và navigation luôn truy cập được."
     },
     "modules": [
       {
@@ -100,7 +120,7 @@
         "summary": "Sẵn sàng/tổng, avatar, đang bật",
         "color": "#61BDF1",
         "ring": "sẵn sàng / tổng",
-        "presentation": "Card ngang: số liệu trái, vòng tiến độ nhỏ phải, mô tả bên dưới; chỉ hiển thị vòng khi có mẫu số hợp lệ."
+        "presentation": "Thẻ module điều hướng trong rail toàn chiều rộng; tên màu module, số chính lớn, mô tả ngắn; vòng tiến độ chỉ khi có tỷ lệ thực."
       },
       {
         "id": "groups",
@@ -108,7 +128,7 @@
         "summary": "Đã đăng, chờ, tắt, lỗi, vòng hiện tại",
         "color": "#A8DF7D",
         "ring": "hoàn thành / tổng đủ điều kiện trong vòng",
-        "presentation": "Card ngang: số liệu trái, vòng tiến độ nhỏ phải, mô tả bên dưới; chỉ hiển thị vòng khi có mẫu số hợp lệ."
+        "presentation": "Thẻ module điều hướng trong rail toàn chiều rộng; tên màu module, số chính lớn, mô tả ngắn; vòng tiến độ chỉ khi có tỷ lệ thực."
       },
       {
         "id": "posts",
@@ -116,7 +136,7 @@
         "summary": "Bài chưa dùng, preset",
         "color": "#BD9DF5",
         "ring": "chưa dùng / tổng bài",
-        "presentation": "Card ngang: số liệu trái, vòng tiến độ nhỏ phải, mô tả bên dưới; chỉ hiển thị vòng khi có mẫu số hợp lệ."
+        "presentation": "Thẻ module điều hướng trong rail toàn chiều rộng; tên màu module, số chính lớn, mô tả ngắn; vòng tiến độ chỉ khi có tỷ lệ thực."
       },
       {
         "id": "schedule",
@@ -124,7 +144,7 @@
         "summary": "Lượt kế tiếp, chu kỳ, bật/tắt",
         "color": "#EAC77E",
         "ring": "không hiển thị tỷ lệ giả; dùng icon đồng hồ và giờ nếu không có mẫu số",
-        "presentation": "Thanh lịch toàn chiều rộng, icon đồng hồ, giờ chạy và trạng thái"
+        "presentation": "Thẻ lịch cùng rail, giờ kế tiếp hoặc —, icon đồng hồ, trạng thái bật/tắt; không ring giả."
       },
       {
         "id": "capture",
@@ -132,7 +152,7 @@
         "summary": "Ảnh đã lưu, còn thiếu",
         "color": "#739EF5",
         "ring": "ảnh xác nhận / ảnh cần chụp",
-        "presentation": "Card ngang: số liệu trái, vòng tiến độ nhỏ phải, mô tả bên dưới; chỉ hiển thị vòng khi có mẫu số hợp lệ."
+        "presentation": "Thẻ module điều hướng trong rail toàn chiều rộng; tên màu module, số chính lớn, mô tả ngắn; vòng tiến độ chỉ khi có tỷ lệ thực."
       },
       {
         "id": "report",
@@ -140,11 +160,11 @@
         "summary": "Acc chính, báo cáo gần nhất",
         "color": "#E991B5",
         "ring": "báo cáo đã xác nhận / báo cáo cần gửi",
-        "presentation": "Card ngang: số liệu trái, vòng tiến độ nhỏ phải, mô tả bên dưới; chỉ hiển thị vòng khi có mẫu số hợp lệ."
+        "presentation": "Thẻ module điều hướng trong rail toàn chiều rộng; tên màu module, số chính lớn, mô tả ngắn; vòng tiến độ chỉ khi có tỷ lệ thực."
       }
     ],
     "visual_metrics": {
-      "style": "Vòng tiến độ nhỏ ở cạnh phải của card, đường track #292929, stroke 7–9 logical px, đường kính mục tiêu 48–64 logical px (tùy DPI). Số liệu chính lớn bên trái, tỷ lệ trong vòng nếu hữu ích. Màu riêng: tài khoản #61BDF1, nhóm #A8DF7D, kho bài #BD9DF5, lịch #EAC77E, chụp #739EF5, báo cáo #E991B5. Accent nút chính #83D9B6. Màu trạng thái độc lập, kèm chữ/icon. Không ring lớn toàn card, không dùng gradient hay neon.",
+      "style": "Module rail: thẻ chữ nhật đều chiều cao, tên và viền màu riêng kể cả inactive; selected 3px, không selected 2px; số lớn 28–36 logical px, subtitle ngắn; vòng bên phải 8–10px, track #292929, responsive. Nếu thiếu mẫu số thì số đếm/giờ/icon, không vẽ ring giả. Không dashboard sáu vòng tròn lớn; không gradient.",
       "accuracy": "Mọi số và mẫu số từ dữ liệu thật, trạng thái rỗng hiển thị — hoặc 0; không chia 0; không dùng màu làm dấu hiệu duy nhất, có nhãn và tooltip; hiển thị rõ phạm vi vòng/lượt/ngày. Nếu không có mẫu số thực thì dùng icon hoặc số đếm, không hiển thị 100% mặc định. Ví dụ trong mockup chỉ là dữ liệu giả lập.",
       "performance": "Vẽ ring bằng egui Painter, dùng component chung; chỉ repaint theo thay đổi."
     },
@@ -166,7 +186,8 @@
       "File/Folder Picker chung cho mọi đường dẫn, clipboard và drag/drop; dán đường dẫn là tùy chọn phụ",
       "Virtual scrolling, search/filter; nhớ vị trí cuộn; no focus steal",
       "Component chung: SectionHeader, PathPicker, SecretInput, AvatarRow, SearchBar, SegmentedControl, NumberStepper, DateTimePicker, StatusIndicator, EmptyState, MediaGallery, InlineError, CollapsibleSection, ReorderableList, ToggleSwitch, MetricRing",
-      "StyledButton, ProgressRing (hoặc MetricRing hiện có), BentoCard, LayoutPicker, StepRunner dùng chung; theme token tập trung. Nút có viền rõ ở normal/hover/pressed/focus/disabled; không dùng màu làm tín hiệu duy nhất."
+      "StyledButton, ProgressRing (hoặc MetricRing hiện có), BentoCard, LayoutPicker, StepRunner dùng chung; theme token tập trung. Nút có viền rõ ở normal/hover/pressed/focus/disabled; không dùng màu làm tín hiệu duy nhất.",
+      "Một tiêu đề và một nhóm Nâng cao tối đa mỗi Inspector; mục Kiểm thử riêng trong Nâng cao, không lặp. Bỏ các checkbox kỹ thuật mà chương trình tự quyết định được. Phân biệt cấu hình thường dùng và chẩn đoán. Header/actions sticky khi phù hợp; phần thân scroll riêng; giữ focus keyboard, ellipsis+tooltip cho path dài, labels dễ hiểu."
     ],
     "shortcuts": {
       "Ctrl+K": "Command Palette dùng action hiện có",
@@ -218,68 +239,48 @@
       ]
     },
     "desktop_layout_reference": {
-      "reference_viewport": "Mô tả tỷ lệ từ mockup 760×460; không dùng kích thước này làm kích thước cửa sổ cố định.",
+      "reference_viewport": "Mockup mới 800×470 là tỷ lệ minh họa; không dùng hardcoded pixel làm viewport. Tham chiếu ảnh hiện trạng người dùng: vùng dưới trống, card 2+3 và Inspector rời rạc cần thay thế.",
       "rows": [
         {
           "area": "header",
-          "span": "full",
-          "content": "BG_PR3A, trạng thái, Ctrl+K, Cấu hình"
+          "span": "full"
         },
         {
           "area": "link_toolbar",
-          "span": "full",
-          "content": "Ô link một hàng, Dán, Thêm, Tự tham gia"
+          "span": "full"
         },
         {
-          "area": "main_row_1",
-          "span": "left_work_area",
+          "area": "module_rail",
+          "span": "full",
           "modules": [
             "accounts",
-            "groups"
-          ],
-          "columns": 2
-        },
-        {
-          "area": "main_row_2",
-          "span": "left_work_area",
-          "modules": [
+            "groups",
             "posts",
             "capture",
-            "report"
-          ],
-          "columns": 3
-        },
-        {
-          "area": "main_row_3",
-          "span": "left_work_area",
-          "modules": [
+            "report",
             "schedule"
           ],
-          "columns": 1
+          "columns_wide": 6
         },
         {
-          "area": "main_row_4",
-          "span": "left_work_area",
-          "modules": [
-            "command_center"
-          ],
-          "columns": 1,
-          "content": "Command Center compact: tóm tắt, Bắt đầu vừa phải, Xem trước, Lịch sử, mở rộng Điều khiển từng bước; không tăng chiều cao vô hạn."
+          "area": "work_area",
+          "span": "left",
+          "content": "Command Center compact + queue/run/results panel fill remaining height"
         },
         {
           "area": "inspector",
-          "span": "right_work_area",
-          "content": "Tiêu đề module, trạng thái, điều khiển, danh sách hoặc cấu hình; kéo rộng và thu gọn chủ động"
+          "span": "right",
+          "content": "Module heading + status, primary actions, grouped sections; independent scroll"
         },
         {
           "area": "footer",
           "span": "full",
-          "content": "Log theo ngày, trạng thái worker, phiên bản"
+          "content": "Log + worker status + version"
         }
       ],
       "proportions": {
-        "work_area_fraction": 0.67,
-        "inspector_fraction": 0.33,
+        "work_area_fraction": 0.65,
+        "inspector_fraction": 0.35,
         "outer_padding_logical_px": [
           12,
           16
@@ -293,18 +294,19 @@
           64
         ],
         "ring_stroke_logical_px": [
-          7,
-          9
+          8,
+          10
         ]
       },
-      "card_composition": "Tiêu đề góc trái trên, số liệu lớn bên trái, mô tả ngắn bên dưới, vòng nhỏ phía phải nếu có tỷ lệ thật. Card hình chữ nhật; không căn giữa cả card quanh vòng. Card lịch dùng icon đồng hồ và giờ chạy, không cần ring.",
-      "inspector_example": "Nhóm: tiêu đề + số đang bật, ô tìm kiếm, filter, compact row gồm drag handle, số thứ tự, avatar, tên, trạng thái và toggle. Luôn hiển thị danh sách tổng mặc định.",
+      "card_composition": "Số và vòng không chồng nhau; rail toàn chiều rộng; card là điều hướng, không phải nội dung chính.",
       "prohibited": [
-        "Dashboard 6 vòng tròn lớn căn giữa",
-        "Ẩn Inspector mặc định",
-        "Số phần trăm minh họa cố định",
-        "Canvas node, nền chấm bi, dây nối, pan/zoom",
-        "Hiệu ứng neon hoặc gradient trang trí"
+        "Desktop rộng vẫn giữ 2+3 + thanh lịch cũ",
+        "Chỉ đổi màu/viền rồi coi là redesign",
+        "Vùng vận hành trống lớn khi có hàng đợi/kết quả",
+        "Dashboard vòng tròn khổng lồ",
+        "Canvas node",
+        "Gradient/neon",
+        "Placeholder số liệu giả"
       ]
     }
   },
@@ -456,7 +458,7 @@
     "layout": "Chụp riêng: layout ảnh ghép độc lập layout cửa sổ. Mặc định 2 trên 3 dưới cho 5 ảnh, hàng thiếu căn giữa; tự reflow cho N khác. Chụp chung: layout theo màn hình, nếu không đủ chỗ thì giảm batch hoặc báo hạn chế; không ép dưới minimum size.",
     "workflow": "Sau khi Telegram xác nhận gửi, lưu receipt peer/message/profile/account/topic/link và thời gian; phân giải link đúng nhóm/tin; tái sử dụng hoặc mở đúng Desktop profile, resize nếu cần, xác minh trạng thái hiển thị chính xác, chụp thực, lưu ảnh riêng và/hoặc ghép, báo cáo theo config. Không đăng lại khi capture lỗi.",
     "windows_backend": "Win32 xác định HWND/PID, monitor work area/DPI, restore/focus/move/resize; Windows Graphics Capture hoặc backend đã kiểm chứng cho cửa sổ, không chụp ảnh đen/ảnh cũ; không bỏ qua quyền capture bắt buộc.",
-    "linux_backend": "Chỉ Umbriel Wayland: IPC thật được compositor hỗ trợ, capture cửa sổ hoặc vùng chính xác bằng backend hợp lệ; không giả định grim chụp riêng cửa sổ khi bị che; kiểm tra capability, focus, clipping, scale. Không triển khai X11/KDE/GNOME/compositor khác trong phạm vi bản này.",
+    "linux_backend": "Umbriel Wayland: ưu tiên ext_foreign_toplevel_list + ext_foreign_toplevel_image_capture_source + ext_image_copy_capture cho từng toplevel; thử grim -T chỉ nếu phiên bản cài có và mapping identifier đã kiểm chứng. Chụp output bằng grim -o hoặc native output protocol; vùng bằng grim -g hoặc crop từ output thật. Không giả định visibility ngoài viewport, không đoán identifier; xem patch_2_3_0.",
     "fallback": "Nếu không hỗ trợ routing, capture, resize hoặc bị từ chối quyền, ghi lỗi inline và cho chụp thủ công/chụp lại. Cho xuất PNG biên nhận từ metadata đã xác nhận, ghi rõ là BIÊN NHẬN DO APP TẠO, không giả làm screenshot Telegram.",
     "output": "screenshots/YYYY-MM-DD/<run_id>/; tên file sanitize, không chứa secret hoặc số điện thoại thật mặc định. Lưu riêng trạng thái capture với publish. Chụp lại không gửi lại.",
     "privacy": "Không chụp thông báo riêng tư hay nội dung ngoài cửa sổ mục tiêu; chỉ upload ảnh tới nhóm báo cáo đã thiết lập/duyệt khi tính năng bật."
@@ -594,11 +596,15 @@
       "format": "png",
       "auto_open": true,
       "close_auto_opened_after_run": false,
-      "restore_window_geometry": true
+      "restore_window_geometry": true,
+      "umbriel_backend": "auto",
+      "screen_scope": "target_bounds",
+      "screen_output": "current",
+      "allow_visible_region_fallback": true
     },
     "ui": {
       "theme": "pure_black",
-      "layout": "bento",
+      "layout": "bento_rail_workspace",
       "inspector_width": 340,
       "animations": false,
       "popup": false,
@@ -653,7 +659,12 @@
       "monitor": "current",
       "gap_logical_px": 6,
       "reuse_existing": true,
-      "custom_layouts": []
+      "custom_layouts": [],
+      "umbriel_mode": "floating",
+      "scrolling_width_mode": "fit_viewport",
+      "scrolling_column_width_logical_px": 384,
+      "scrolling_workspace_policy": "dedicated_if_needed",
+      "scrolling_workspace_name": "BG_PR3A"
     }
   },
   "config_ui": "Mở config / Nạp config, hot reload validation, auto-save atomic; API ID/Hash có ô GUI; file/folder picker; config nâng cao có thể thu gọn. Editor mặc định hoặc micro nếu được cấu hình. Không ép nhập JSON hay đường dẫn tay.",
@@ -701,7 +712,8 @@
     ],
     "runtime": "Bundle CPython đã pin, worker/vendor đầy đủ Telethon 1.45.0 và hash lock; tìm đường dẫn tương đối executable, không phụ thuộc Python hệ thống, không pip/PYTHONPATH thủ công, không tự tải dependency lúc chạy. Smoke test import từ artifact và ping worker trên máy sạch. Liệt kê system dependencies thật; doctor kiểm tra. GitHub Releases thay vì commit binary; update checker không tự cài.",
     "ci_safety": "Mock Telegram API/worker; dummy profiles không chứa credential thật; không join nhóm hoặc gửi tin nhắn thật trong test. Không tải secrets từ repo.",
-    "acceptance": "Build thực tế trên cả Windows/Linux thông qua CI; lưu artifact và báo link workflow/release nếu môi trường có quyền. Nếu không chạy được GitHub Actions từ Codex Cloud, chạy các kiểm thử khả dụng, commit workflow để tự chạy khi push, ghi rõ target nào chưa xác minh. Không báo build thành công nếu chưa có kết quả."
+    "acceptance": "Build thực tế trên cả Windows/Linux thông qua CI; lưu artifact và báo link workflow/release nếu môi trường có quyền. Nếu không chạy được GitHub Actions từ Codex Cloud, chạy các kiểm thử khả dụng, commit workflow để tự chạy khi push, ghi rõ target nào chưa xác minh. Không báo build thành công nếu chưa có kết quả.",
+    "local_iteration": "See patch_2_3_0.local_build_and_delivery; local binary only first, CI release not blocking local iteration."
   },
   "tests": [
     "Quét 0/1/5/N profile; trùng user ID; thiếu session; tdata không hợp lệ; không đụng profile chính; không đọc 2FA.txt.",
@@ -728,26 +740,29 @@
     "Regression 5 profile cùng binary Linux, 5 exe Windows; 0/1/N đang chạy sẵn, disabled, minimized, PID reuse, ambiguous identity, bấm nhiều lần, app restart; không restart/kill, không tác động tài khoản ngoài scope.",
     "Native routing đúng từng instance Telegram, public/private/topic/basic unsupported; verify đúng account/group/message hiển thị, media loading, timeout; không gửi thật trong CI.",
     "Umbriel IPC và Win32 layout, monitor, min size, DPI, resize/restore; screen capture bị che hoặc black frame phải fail; composite 2-3 gap 0 900x700 ra 2700x1400, N khác, gap, missing, memory limits, source retention, actual pixel dimensions.",
-    "Manual steps, partial resume, publish/report uncertain, không resend khi capture/compose lỗi, scheduler lock và double click; UI layout collapsed/expanded, 760x460/1280x720/1920x1080, DPI 100/150/200, không overflow."
+    "Manual steps, partial resume, publish/report uncertain, không resend khi capture/compose lỗi, scheduler lock và double click; UI layout collapsed/expanded, 760x460/1280x720/1920x1080, DPI 100/150/200, không overflow.",
+    "5 tiles on HDMI-A-1, fit and overflow; N=0/1/2/5/8; windows already tiled, floating, mixed, stacked/tabbed; minimum widths; other apps present; multi-output mixed DPI; launch reuse; repeated arrange idempotent; no foreign windows moved.",
+    "Native Wayland advertised vs functional, grim flags, distinct toplevel identifiers, same title ambiguity, obscured/offscreen/minimized behavior, stale frame, mixed scale and output origin, cancellation/permission denial.",
+    "Single-frame crop geometry fixture and actual pixels; unrelated app and private notification exclusion; no auto reporting if evidence cannot be verified.",
+    "UI actual screenshot review of 6 Inspector modules, wide rail, responsive view, manual expanded; fixture only."
   ],
   "implementation_order": [
-    "Audit repo và test hiện có; giữ backend đang chạy",
-    "Sửa Telethon, config API và logging; migration/backup",
-    "Bento/Inspector, components, setup checklist, daily one-click",
-    "Profile picker chung, nhóm/tài khoản reorder và toggle, queue/preview",
-    "Kho bài, scheduler, capture/gallery, report/QR, CLI và tray",
-    "Test toàn diện, build/package Windows/Linux, release, README/CHANGELOG",
-    "V2.1.1: fix Windows URI, console subsystem and hidden worker, quick open windows, independent capture/report tests, regenerate verified artifacts; preserve V2.1 UI and existing data."
+    "Audit repo/diff, baseline UI and existing tests, preserve local changes",
+    "Implement and test native scrolling using observed IPC",
+    "Implement capture backend and capability doctor, output/region first then native individual and safe fallback",
+    "Unify shared egui widgets and redesign main layout + all six Inspector modules",
+    "Wire existing orchestrator, manual stages and capture/report retry, migrations",
+    "Local cargo check/test/build, real screenshot review and Umbriel smoke tests with authorized fixture",
+    "Windows regression/full release only as requested; document limitations and rollback"
   ],
   "known_unknowns": [
-    "Source hiện tại chưa được kiểm tra khi soạn đặc tả; Codex cần đối chiếu để tránh viết trùng.",
-    "Telethon 1.45.0 đã được người dùng xác nhận import thành công trên CachyOS; schema 7 và artifact mới vẫn cần test.",
-    "Chưa xác minh capture nhiều cửa sổ và deep-link đúng profile trên Windows/X11/Wayland (Umbriel); dùng capability detection và fallback trung thực.",
-    "Linux ARM64 tùy chọn; đặc tả không phải bản build.",
-    "Extended-length SQLite URI error reproduced by user; actual GUI IPC input and success after patch remain unverified. Window identity and capture capabilities need real native validation, especially Umbriel Wayland. No source inspection in drafting this patch.",
-    "Đã đọc lại telegram-profiles.json gốc; launcher Linux -workdir hoạt động theo báo cáo người dùng, routing deep link mới là đề xuất chưa test. Chưa đọc source repo hoặc xác minh IPC Umbriel hiện tại, Win32 window matching, capture và routing chính xác; native tests bắt buộc. Chỉ Windows/Umbriel là scope điều khiển cửa sổ tự động mới."
+    "Source phải được audit tại checkout thực tế; không coi bản vá chat trước là đã compile hoặc merge.",
+    "Log Umbriel xác nhận advertised protocols/actions, chưa xác minh semantics capture khi bị che/offscreen, mapping ID, grim -T, exact JSON action payload hoặc capture scale extension.",
+    "Deep link theo instance đang chạy và xác minh UI đúng message vẫn phải test thật; receipt không chứng minh UI.",
+    "Windows native regression, Telethon schema 7/8, URI fix, no-console, ARM64 tùy khả năng; không đánh dấu pass nếu chưa chạy.",
+    "Log không chứa đủ 5 cửa sổ publisher; cần chạy smoke với profile được phép, không dùng tài khoản cá nhân làm fixture."
   ],
-  "definition_of_done": "GUI Bento hoàn chỉnh, setup một lần và chạy bằng một nút trong scope được duyệt, số liệu/vòng tiến độ thật, lưu thứ tự và toggle, profile picker chung, API config, Telethon tương thích, report/QR, log và migration an toàn. Test và artifact Windows/Linux thực tế; ghi rõ phần chưa kiểm chứng, không báo thành công giả, không gửi Telegram thật trong CI. UI đúng bố cục desktop 2+3 card, lịch và Command Center bên trái, Inspector bên phải mặc định, vòng nhỏ đa màu bên cạnh số liệu thật. V2.1.1: Windows URI regression passed, GUI/worker no visible console, CLI/logs remain available, quick launch of enabled Desktop profiles verified, independent tests isolated, final artifact checksum matches. Disclose any native/UI tests not executed. V2.2.0: compact Start, manual steps collapsed/no overflow, reuse đúng profile trên hai nền tảng, layout picker, capture đúng message, composite resize tùy chỉnh, close/restore tùy chọn, test/checksum và migration; ghi rõ native test còn thiếu, không báo thành công giả.",
+  "definition_of_done": "Giữ tất cả chức năng hợp lệ từ 2.2.0, thay layout desktop cũ bằng module rail + vùng vận hành động + Inspector chuẩn hóa. Bắt đầu vừa phải, manual steps không overflow; native scrolling Horizontal và Floating trên Umbriel, capture chung/vùng/riêng với capability thật, ghép Rust, xác minh receipt/UI, privacy và retry an toàn. Build local Linux thành công trước, không đóng gói lại runtime nếu không đổi; Windows regression và native test báo rõ. Nghiệm thu bằng screenshot GUI thật, kết quả runtime, test matrix và ghi rõ NOT_RUN; không chỉ thay style hoặc build rồi tự nhận hoàn thành.",
   "daily_workflow": {
     "goal": "Thiết lập đầy đủ lần đầu, sau đó mở app và bấm Bắt đầu một lần mỗi ngày. Chỉ cần chỉnh khi có thay đổi thực sự.",
     "first_run": {
@@ -969,9 +984,306 @@
       ]
     },
     "ui_acceptance": [
-      "Giữ Bento 2+3, lịch ngang, Inspector phải, footer/log. Nền đen, border module 2, selected 2.5–3, ring 7–9 (responsive, không lấn text), nút 1.5/hover 2, separator 2 logical px; màu module giữ palette 2.1. Không ring tỷ lệ giả.",
+      "Được thay thế bởi layout rail và Inspector 2.3.0; các yêu cầu số liệu thật, style shared, accessibility và không overflow vẫn giữ.",
       "Khi mở manual panel, test viewport 760x460, 1280x720, 1920x1080 và DPI 100/150/200%; footer và Start luôn truy cập được, scroll độc lập, không cắt chữ/nút, không overlap. Không mặc định mở manual panel, không thêm sidebar/tab chính. Layout picker preview có viền nút, keyboard focus và tooltip.",
       "Nút chọn layout, Mở tất cả, Mở đã chọn, Sắp xếp lại, Đóng tất cả và các toggle capture đều thao tác thật; không mockup-only."
+    ]
+  },
+  "patch_2_3_0": {
+    "priority_and_scope": {
+      "base": "2.2.0 full spec; preserve existing behavior unless explicitly superseded",
+      "version_proposed": "2.3.0",
+      "repository": "https://github.com/binhcazv4/tele-rs/",
+      "scope": "BG_PR3A Rust app only; Umbriel compositor changes excluded unless measured missing functionality and separate user approval. No unrelated refactor.",
+      "audit_first": [
+        "Inspect actual branch/commit and local changes, Cargo.toml, src/platform/desktop/control.rs, src/platform/desktop.rs, src/core/layout.rs, capture/orchestration and current egui UI/config modules. File names are audit hints; follow actual source.",
+        "Identify old floating-only guard and Linux screenshot stub if still present; do not duplicate implemented features. Prior local patch is unverified, preserve or replace only after inspecting diff and compiling.",
+        "Baseline screenshot current GUI at representative viewport, save before/after with fake fixture data and no real account secrets."
+      ]
+    },
+    "observed_umbriel_environment": {
+      "version": "1.0.0 (v1.0.0-9-g190c3397bfdf)",
+      "source": "User-provided terminal log: Văn bản đã dán (1).txt; protocol list lines 229–247, IPC help lines 9–228, outputs/workspaces lines 5–8. Observations not runtime tests.",
+      "outputs": [
+        {
+          "name": "HDMI-A-1",
+          "logical_size": [
+            1920,
+            1080
+          ],
+          "position": [
+            1536,
+            0
+          ],
+          "scale": 1.0,
+          "active_workspace": "ws-1"
+        },
+        {
+          "name": "eDP-1",
+          "logical_size": [
+            1536,
+            864
+          ],
+          "position": [
+            0,
+            216
+          ],
+          "scale": 1.25,
+          "active_workspace": "ws-2"
+        }
+      ],
+      "workspace_observation": "Both active workspaces scrolling; ws-1 contains unrelated tiled apps including BG_PR3A and a Telegram instance not proven to be a managed publisher. ws-4 empty in snapshot; do not hardcode workspace IDs or monitor positions.",
+      "window_fields": [
+        "id",
+        "pid",
+        "app_id",
+        "title",
+        "floating",
+        "column",
+        "row",
+        "output",
+        "workspace",
+        "x",
+        "y",
+        "w",
+        "h",
+        "visible",
+        "focused",
+        "parent",
+        "minimized",
+        "fullscreen",
+        "tab_hidden",
+        "pinned"
+      ],
+      "geometry_warning": "visible=true appears even for windows outside output bounds in log; not proof of on-screen visibility or no occlusion. Intersect actual rect with output logical/usable rect and active workspace; handle compositor effects and clipping.",
+      "protocols": [
+        {
+          "name": "ext_foreign_toplevel_list_v1",
+          "version": 1
+        },
+        {
+          "name": "ext_foreign_toplevel_image_capture_source_manager_v1",
+          "version": 1
+        },
+        {
+          "name": "ext_image_copy_capture_manager_v1",
+          "version": 1
+        },
+        {
+          "name": "ext_output_image_capture_source_manager_v1",
+          "version": 1
+        },
+        {
+          "name": "zwlr_screencopy_manager_v1",
+          "version": 3
+        },
+        {
+          "name": "zwlr_foreign_toplevel_manager_v1",
+          "version": 3
+        },
+        {
+          "name": "umbriel_capture_scale_manager_v1",
+          "version": 1
+        }
+      ],
+      "tools": [
+        "/usr/bin/grim",
+        "/usr/bin/slurp",
+        "/usr/bin/wl-copy",
+        "/usr/bin/umbriel"
+      ],
+      "confirmed_cli_actions": [
+        "window-focus <window-id>",
+        "window-toggle-floating [<window-id>]",
+        "workspace-set-layout scrolling",
+        "window-set-primary-extent <fraction>",
+        "window-set-secondary-extent <fraction>",
+        "column-move-to-first",
+        "column-move-to-last",
+        "column-center",
+        "window-consume-or-expel-right",
+        "window-consume-or-expel-left",
+        "column-set-display normal",
+        "layout-scroll-left",
+        "layout-scroll-right",
+        "window-move-to-workspace <name> [--create]",
+        "window-move-to-workspace-silent <name> [--create]",
+        "workspace-switch <name> [--create]",
+        "window-move-to <anchor> <x> <y> [--window <window-id>]"
+      ],
+      "caution": "CLI help proves accepted action names/argument shape only, not socket payload or capture behavior. Inspect actual socket client/schema; never assume IPC Window ID equals Wayland toplevel identifier."
+    },
+    "native_scrolling": {
+      "ui": [
+        "Accounts > Bố trí cửa sổ: Floating/Scrolling segmented selector on Umbriel; existing Windows layout controls unchanged. Persist per platform, default preserve old floating settings on migration; user can choose Scrolling.",
+        "Horizontal existing preset available in both modes; scrolling supports fit viewport or fixed column width + overflow. Preview shows actual visible subset and offscreen columns, no fake fitting. Other floating-only presets disabled with reason in scrolling unless implemented native and tested.",
+        "Monitor picker from outputs, gap where supported, Auto arrange, Sắp xếp lại, visible profile order. No restart checkbox."
+      ],
+      "algorithm": [
+        "Identify only verified enabled managed target windows using process identity + profile + PID + window ID; do not include main report/personal Telegram. Reuse processes.",
+        "Snapshot target geometry, workspace, order, column/row membership, mode, focus and layout; no unrelated global config changes. If mixed workspace would change other apps, use configured dedicated workspace with collision/ownership checks; move only target windows, verify destination; no blind workspace switch.",
+        "For native scrolling, ensure scrolling workspace, tile only targets, separate into one normal column per account, avoid consuming/swapping unrelated windows. Verify row/column after each focus-sensitive action. Use existing IPC client; CLI fallback only if necessary, args array without shell interpolation.",
+        "Reorder target columns by persisted account priority; fit uses usable width/gaps/minimum sizes, starting fraction 1/N then measure actual; fixed width based on logical size. Apply native primary extent to verified focused target, wait bounded until geometry settles. If min-size prevents fit, report overflow and offer fixed mode or smaller batch, never shrink fake.",
+        "Scroll/focus first managed column, verify ordered distinct columns, tiled flags, workspace/output, actual dimensions and fit status. Never silently switch to floating. Partial failures report per account and restore only changes owned by operation if safe. Do not reset other user changes.",
+        "Capture may temporarily arrange target windows; normal manual arrangement stays applied. Restore geometry/workspace/focus only if configured and snapshots still valid; otherwise report partial restoration."
+      ],
+      "tests": [
+        "5 tiles on HDMI-A-1, fit and overflow; N=0/1/2/5/8; windows already tiled, floating, mixed, stacked/tabbed; minimum widths; other apps present; multi-output mixed DPI; launch reuse; repeated arrange idempotent; no foreign windows moved."
+      ]
+    },
+    "umbriel_capture": {
+      "modes": [
+        {
+          "id": "screen_layout",
+          "label": "Chụp chung",
+          "variants": [
+            "target_bounds",
+            "full_output"
+          ],
+          "method": "Select actual output; full_output explicit opt-in to include whole display only after privacy preflight; target_bounds default. Verify active workspace and all expected target rectangles visible without clipping/occlusion; wait stable frame; use grim -o OUTPUT or native output capture, crop union if requested. Never report cropped/offscreen target as complete."
+        },
+        {
+          "id": "individual_composite",
+          "label": "Chụp riêng + ghép",
+          "method": "Prefer native toplevel capture for each verified window; use grim -T only if installed grim help/version and actual identifier mapping support it. Otherwise native Wayland client using protocol source/session/buffer lifecycle; if unavailable, focus/reveal and capture verified visible region. Composite deterministic Rust image. No OCR/AI default."
+        }
+      ],
+      "native_mapping": [
+        "Discover ext_foreign_toplevel handles/identifiers and correlate to verified Umbriel window identity through documented stable relation or explicit test. IDs are different namespaces unless proven. Do not match solely by title/app_id; ambiguity is blocker. Test with identical titles and multiple Telegram processes.",
+        "Probe capture grants, buffer formats, transform, scale, frame readiness, session stopped, destroyed handles and timeout. Respect compositor consent and permissions. Use shared-memory buffer where supported; choose simplest tested client, avoid unnecessary dependencies.",
+        "Test obscured, offscreen, minimized, hidden workspace and stale frame separately. Protocol advertised does not guarantee those states supported. Use only proven capability; reveal one target at a time when required. Custom capture scale is optional; no claim of higher real resolution solely from scale.",
+        "grim -T support not established by supplied log; run grim -h/--help and package version first, test on verified target. If -T unsupported, do not ship command pretending to work."
+      ],
+      "single_frame_optimization": [
+        "When all required windows are simultaneously fully visible on one output, with verified exact message and no overlap/occlusion, capture one frame then crop each target rectangle from same pixel buffer. Save shared frame only if authorized, generate per-account files and optional collage; avoid N repeated screen captures.",
+        "Logical-to-physical mapping uses output position, scale, transform and actual image size, including fractional scale rounding and negative positions. Example HDMI origin (1536,0) must be subtracted for output-local pixel crops; eDP scale 1.25 must be accounted for. Reject cross-output or partially clipped crops unless explicitly supported and verified.",
+        "If any target is offscreen, obstructed or not verified, use native individual capture or sequential visible-region method, not a false crop. No private notification/chat pixels outside target; show preview/manual fallback if cannot establish safe frame."
+      ],
+      "individual_sizing": [
+        "Keep 900×700 default from 2.2.0; presets 720×720, 1280×720, 720×1280, custom; distinguish requested physical pixel size and compositor logical size. Resize if supported, wait configure/frame; no fake upscale to meet request. Scrolling height may be constrained; use verified temporary floating/isolated workspace if allowed and restore, or report unsupported.",
+        "Only capture actual pixels, preserve aspect ratio; if actual differs show actual size and honest collage dimensions. Layout of collage independent of window layout. Center incomplete row, gap, PNG/JPEG/WebP, originals optional but retain until dependent steps complete. Bound memory/total pixels, atomic save and manifest."
+      ],
+      "evidence_and_privacy": [
+        "Capture only from confirmed receipt linked to authorized account/peer/message/topic; verify displayed message via reliable runtime signal, not merely sent receipt, title or arbitrary delay. If exact UI verification unavailable require explicit manual confirmation/attachment, mark provenance and never call it verified automatic capture.",
+        "Never capture Telegram service notifications/login codes or unrelated chats as report evidence; no actual credentials, tokens, session path or personal metadata in logs/screenshots used for tests.",
+        "Capture failure does not republish. Retry capture/compose only, use existing receipt; report retry reconcile uncertain prior delivery. Restore/close rules from 2.2.0 preserved.",
+        "Full screen may contain unrelated apps, notifications and cursor; explicitly warn, preflight and refuse automatic reporting if outside approved content; use target_bounds or individual fallback. Do not globally disable compositor security."
+      ],
+      "doctor_and_diagnostics": [
+        "doctor reports Umbriel version, output geometry/scale, protocol globals, grim version and supported flags, native identity mapping status, permissions, capture capability by state; redact sensitive data.",
+        "Test capture uses existing authorized message, no new publish; preview actual image, dimensions, backend, error and path. Test capture+report only with explicit authorized destination and test label; CI mocked.",
+        "Use timeouts/cancellation, no blocking egui render thread; no fake screenshots; metadata-only receipt distinctly labeled."
+      ]
+    },
+    "gui_redesign": {
+      "layout_contract": "ui.desktop_layout_reference is authoritative. Desktop wide: header, compact link toolbar, full-width six-card module rail, split work area 65/35, footer. Do not keep old 2+3 card geometry on wide display. At 1920 logical width, six cards fit; responsive fallback when content min widths cannot fit.",
+      "work_area_states": {
+        "idle": "Show actual upcoming queue preview: order, account, group, post/preset, status; empty state with actionable reason, never fake rows.",
+        "running": "Show per-item progress and stage summary, errors/retry, selected item detail; pause/resume/stop reachable.",
+        "finished": "Show summary counts, actual thumbnails, report receipts, errors, links to files/history; preserve ability to plan next run."
+      },
+      "command_center": [
+        "Start 36–44 logical px, default 40, moderate width, not hero; groups stepper, preview/history, readiness blocker, actual counts. Manual steps collapsed by default, expand in bounded scroll or dedicated workspace region, never hide Start/footer.",
+        "Seven stages same orchestrator; safe retries, checkpoints, no duplicate send, no unnecessary repeat approvals. Setup checklist only when needed, do not duplicate Inspector."
+      ],
+      "inspector_contract": [
+        "One heading, one short status, primary actions near top; grouped sections with consistent spacing and semantic order. No duplicated advanced, no raw technical toggles in common path; one advanced foldout per module, closed default.",
+        "Shared SectionHeader, StyledButton, PathPicker, ToggleSwitch, StatusIndicator, AvatarRow, ReorderableList, LayoutPicker, SegmentedControl, MetricRing, InlineError, EmptyState, StepRunner. Reuse existing components and theme; no new framework.",
+        "Independent scroll with stable egui IDs, remembers selection/scroll per module; keep actions accessible, no clipped controls, label wrap/ellipsis tooltip, accessible keyboard and disabled reasons. Autosave only valid config atomically; sensitive fields masked; destructive/side-effect actions retain proper authorization."
+      ],
+      "inspector_modules": {
+        "accounts": {
+          "primary": [
+            "Parent folder picker compact + refresh",
+            "Mở tất cả / Mở đã chọn / Sắp xếp / Đóng tất cả 2x2 or reflow",
+            "Single unified account list with avatar, name, selection checkbox, independent enabled toggle, order, auth and desktop state"
+          ],
+          "secondary": [
+            "Bố trí cửa sổ section with preview, native mode, monitor, sizing and auto arrange",
+            "Telegram API and executable in one Advanced section; credentials masked"
+          ]
+        },
+        "groups": {
+          "primary": [
+            "Search and status filters",
+            "Total and enabled counts concise",
+            "Single ordered list including done/disabled, avatar, last publication/status and toggle, bulk actions"
+          ],
+          "secondary": [
+            "Permissions/diagnostics in one Advanced section; keep explicit group publishing approval and revoke"
+          ]
+        },
+        "posts": {
+          "primary": [
+            "Preset selector + draft list",
+            "Rich text editor with toolbar/link and media thumbnails",
+            "Preview and duplicate/import/export actions in logical group"
+          ],
+          "secondary": [
+            "Variables, raw entities/JSON, technical settings in Advanced; editor can expand within work area"
+          ]
+        },
+        "schedule": {
+          "primary": [
+            "Enable, next run status, one-shot/daily/weekdays, date/time and days",
+            "Multiple times with add/remove inline"
+          ],
+          "secondary": [
+            "Timezone, missed-run behavior, daemon diagnostics in Advanced"
+          ]
+        },
+        "capture": {
+          "primary": [
+            "Enable, two illustrated mode choices",
+            "Conditional fields: output/region for chung; width/height and collage layout for riêng",
+            "Close auto-opened after capture toggle (default off); gallery/latest result"
+          ],
+          "secondary": [
+            "Output format, destination path, originals, restore and test in grouped foldout; avoid duplicate controls",
+            "Auto capability selection and verification internal; show only actionable diagnostics"
+          ]
+        },
+        "report": {
+          "primary": [
+            "Acc chính: avatar/name or QR login, 2FA only when required",
+            "Destination: link/paste, verified group identity and approval together",
+            "Delivery: enable, timing, collage/album/both, summary, as file",
+            "Preview and test grouped; test authorization inline only when needed"
+          ],
+          "secondary": [
+            "One Advanced foldout containing test capture+report, template, diagnostics and retry/reconciliation; no duplicate Nâng cao or Test sections"
+          ]
+        }
+      },
+      "visual_acceptance": [
+        "Pure black #000, module #101010, inspector #080808, input #151515. Border colored every card 2 logical px, selected 3; ring 8–10 logical px; buttons 1.5–2, text 13–15, title 18–22, metric 28–36, spacing 8–12. Keep Vietnamese labels, not all caps everywhere.",
+        "Real screenshot of current build using fixture data: six module rail and filled work area at wide viewport; screenshot each of six Inspectors with main settings and advanced closed, plus capture modes, scrolling picker, manual expanded and small viewport. Review images manually for text clipping, awkward spacing, duplicate sections, unused area. No synthetic SVG/mockup as acceptance evidence.",
+        "Test logical viewports 760×460, 1280×720, 1920×1080 and DPI 100/125/150/200%; if small use reflow/scroll, verify no overlap/horizontal overflow; keyboard focus, pointer, no fake metrics."
+      ]
+    },
+    "local_build_and_delivery": {
+      "strategy": "First deliver local incremental Linux build; keep full CI/release workflow for later explicit release. Do not rebuild or rebundle unchanged worker/Python on each GUI/Rust patch.",
+      "commands": [
+        "git status --short; git diff",
+        "cargo fmt --check",
+        "cargo check --locked --bin bg_pr3a",
+        "cargo test --locked",
+        "cargo build --release --locked --bin bg_pr3a"
+      ],
+      "rules": [
+        "Use existing Cargo target cache; enable incremental local development if useful without changing reproducible release defaults. Inspect package/binary names in Cargo.toml first. No blanket cargo clean.",
+        "Verify target/release/bg_pr3a and runtime lookup relative to installed executable. Backup installed binary and atomically replace only after successful compile/tests and closing BG_PR3A (not Telegram). Preserve worker/runtime/config/session. Existing local install observed ~/Applications/BG_PR3A/BG_PR3A-linux-x64/bg_pr3a; symlink ~/.local/bin/bg_pr3a. Do not overwrite without explicit installation request.",
+        "Windows backend and package compatibility regression; CI may build both targets when release requested, but native Umbriel runtime acceptance requires real machine. Do not claim success based solely on compile.",
+        "Provide changed files, actual commands/results, feature matrix, screenshots, remaining blockers and rollback. Keep version/changelog consistent; final artifact hashes recomputed if packaging."
+      ]
+    },
+    "acceptance_matrix": [
+      "P0: native Scrolling Horizontal works with 5 authorized target windows, existing floating path remains functional, unrelated windows untouched.",
+      "P0: at least output/region capture implemented and verified on actual Umbriel; native individual capture either verified or explicitly limited with working visible-region fallback and doctor result. No fake automatic evidence.",
+      "P0: actual before/after GUI screenshots prove structural redesign; six Inspector screens cleaned up and no overlap; start compact and manual steps collapsed.",
+      "P0: preserve 2.2.0 data/session/worker, Windows code, authorized scope, durable receipts and safe retry.",
+      "P1: single-frame crop optimization, native individual offscreen capability where proven, custom layout, geometry restoration and capture+report test; document per-capability failures.",
+      "Every test reported PASS/FAIL/NOT_RUN with evidence; no native PASS without native execution."
     ]
   }
 }

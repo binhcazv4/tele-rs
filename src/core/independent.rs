@@ -145,7 +145,7 @@ pub fn capture(
             .prefix("capture-")
             .tempdir_in(&folder)?;
         let path = extent.path().join("window.png");
-        desktop::screenshot(&target.profile, &target.title, &path, &cfg.capture)?;
+        let backend = desktop::screenshot(&target.profile, &target.title, &path, &cfg.capture)?;
         let (width, height, pixels) = core::load_png(&path)?;
         if width < 160
             || height < 120
@@ -164,7 +164,7 @@ pub fn capture(
             height,
             bytes: size,
             time: cfg.local(Utc::now()).to_rfc3339(),
-            backend: desktop::capability(),
+            backend,
         })
     })();
     let (level, event) = if result.is_ok() {

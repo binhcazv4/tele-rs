@@ -134,9 +134,17 @@ Mục **Bố cục cửa sổ** trong Inspector tài khoản cho phép chọn pr
 
 `state.db` giữ lịch sử và dữ liệu nghiệp vụ. `sessions/` chứa khóa truy cập Telegram, cần giữ ở thư mục dữ liệu cá nhân. `cache/`, `logs/`, `screenshots/` và `reports/` không nằm trong source. Không chia sẻ thư mục dữ liệu thật hoặc bản sao session. Log ứng dụng ghi tên sự kiện cố định, không ghi payload IPC, QR, mật khẩu hay link mời.
 
+## Umbriel trên Linux
+
+Trong **Tài khoản → Bố trí cửa sổ**, chọn **Scrolling** để đưa profile được quản lý vào một workspace có tên riêng trên màn hình đang chọn. Độ rộng `0` chia theo viewport. Chọn độ rộng cố định khi muốn cuộn ngang. Ứng dụng kiểm tra tiến trình, profile, cửa sổ và workspace trước khi sắp xếp. Tên workspace, màn hình và độ rộng được lưu trong `[window_management]`. **Floating** tiếp tục dùng các bố cục có sẵn.
+
+Trong **Chụp ảnh**, **Chụp riêng + ghép** ưu tiên chụp toplevel qua Wayland. Nếu compositor từ chối, BG_PR3A thử dùng `grim` để cắt đúng vùng cửa sổ đang hiển thị. **Chụp chung** đi thẳng qua màn hình đã chọn. **Toàn màn hình** chỉ khả dụng khi cửa sổ đã đối chiếu phủ kín output và kiểm tra vùng chụp thành công. Ảnh PNG gắn thủ công vẫn dùng được. `doctor` báo IPC, hình học output, tỉ lệ, giao thức và khả năng tìm thấy `grim`.
+
+Để kiểm tra chụp, mở tin có sẵn từ Inspector, xác nhận tin đang hiển thị rồi bấm chụp. Hãy xem kích thước pixel thật trong kết quả thử. Việc chụp cần xác nhận của người vận hành. Bài đăng và báo cáo giữ các bước độc lập khi chụp lỗi.
+
 ## Phạm vi kiểm chứng và giới hạn
 
-- Test mặc định sử dụng SQLite tạm và mock Telegram. Chưa thử tài khoản Telegram thật, đăng nhập QR/2FA qua mạng, join nhóm, quyền Telegram ngoài thực tế, gửi media/album, URL bài riêng tư hay FloodWait thật.
-- Windows chụp từng cửa sổ sau khi người dùng đối chiếu đúng bài. Chụp chung và capture riêng trên Umbriel cần thêm backend xác minh nội dung và vùng chụp. Có thể gắn PNG thủ công. Biên nhận được phân biệt với ảnh Desktop.
-- Hạn chế hiện tại gồm chưa có webhook, OS credential store, giới hạn nội dung tự động theo từng nhóm, và đối soát bài đăng có media. Chính sách hạn mức, quyền, intent trước gửi và chống tự gửi lại đã có trong lõi.
-- Kiểm tra kết quả thực tế của từng target trong báo cáo bàn giao hoặc tab Actions. Gói Linux tạo trong Codex Cloud có thể yêu cầu glibc mới hơn gói từ runner Ubuntu 22.04.
+- Test mặc định sử dụng SQLite tạm và mock Telegram. Chưa thử tài khoản Telegram thật, đăng nhập QR/2FA qua mạng, join nhóm, gửi media/album, URL bài riêng tư hoặc FloodWait thật.
+- Môi trường kiểm thử không khởi tạo được renderer của Umbriel 1.0.0 vì thiếu DRM. Kiểm thử IPC dùng tiến trình fixture. Đường chụp SHM, quyền, cửa sổ bị che, ngoài viewport và workspace ẩn cần kiểm tra tiếp trên Umbriel thật. Đường cắt vùng từ chối cửa sổ bị cắt hoặc giao vùng khác. Khi chưa chụp được, có thể gắn PNG đã đối chiếu.
+- Ghép dùng ảnh riêng đã xác nhận. Chưa có một frame dùng chung cho nhiều cửa sổ, WebP, đổi kích thước theo yêu cầu hoặc khôi phục hình học tự động cho Scrolling trên Umbriel. Windows tiếp tục dùng chụp riêng Win32 sau xác nhận.
+- Bản Linux build riêng từ Cargo cần đặt cạnh thư mục `worker/` và runtime của bản cài hiện tại. Giữ binary cũ để khôi phục. Chỉ thay binary khi BG_PR3A đã đóng và người dùng muốn cài bản mới. Kiểm tra ma trận của từng target trong báo cáo bàn giao.

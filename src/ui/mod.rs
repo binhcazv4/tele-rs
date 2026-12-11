@@ -489,7 +489,7 @@ impl App {
             if ui
                 .add_enabled(
                     self.desktop_cancel.is_none(),
-                    egui::Button::new("▣ Mở tất cả cửa sổ"),
+                    egui::Button::new("Mở tất cả"),
                 )
                 .clicked()
             {
@@ -499,7 +499,7 @@ impl App {
                 .add_enabled(
                     self.desktop_cancel.is_none()
                         && (self.account.is_some() || !self.accounts_marked.is_empty()),
-                    egui::Button::new("Mở tài khoản đã chọn"),
+                    egui::Button::new("Mở đã chọn"),
                 )
                 .clicked()
             {
@@ -520,7 +520,7 @@ impl App {
             crate::platform::desktop::capability() != "manual" && self.desktop_cancel.is_none();
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(enabled, egui::Button::new("Sắp xếp lại"))
+                .add_enabled(enabled, egui::Button::new("Sắp xếp"))
                 .clicked()
                 && self.save_pending()
             {
@@ -531,7 +531,7 @@ impl App {
                 ));
             }
             if ui
-                .add_enabled(enabled, egui::Button::new("Đóng cửa sổ profile"))
+                .add_enabled(enabled, egui::Button::new("Đóng tất cả"))
                 .clicked()
             {
                 self.close_desktop_confirm = !self.close_desktop_confirm;
@@ -551,7 +551,6 @@ impl App {
                 ));
             }
         }
-        self.layout_picker(ui);
         if self.desktop_cancel.is_some() || self.desktop_count.1 > 0 {
             ui.label(format!(
                 "Desktop · {}/{}",
@@ -583,23 +582,44 @@ impl App {
                 .map(|accounts| accounts.iter().filter(|a| a.enabled).count())
                 .unwrap_or(0)
                 .min(40);
-            egui::ComboBox::from_id_salt("desktop-layout")
-                .selected_text(format!("{:?}", wm.layout))
-                .show_ui(ui, |ui| {
-                    for (layout, label) in [
-                        (Layout::Auto, "Tự động"),
-                        (Layout::TwoThree, "2 trên · 3 dưới"),
-                        (Layout::ThreeTwo, "3 trên · 2 dưới"),
-                        (Layout::Grid, "Lưới"),
-                        (Layout::Horizontal, "Hàng ngang"),
-                        (Layout::Vertical, "Hàng dọc"),
-                        (Layout::MainSecondary, "Chính và phụ"),
-                        (Layout::Cascade, "Xếp lớp"),
-                        (Layout::Custom, "Tự chọn"),
-                    ] {
-                        ui.selectable_value(&mut wm.layout, layout, label);
-                    }
+            let scrolling = if cfg!(target_os = "linux") {
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(&mut wm.umbriel_scrolling, false, "Floating");
+                    ui.selectable_value(&mut wm.umbriel_scrolling, true, "Scrolling");
                 });
+                wm.umbriel_scrolling
+            } else {
+                false
+            };
+            if scrolling {
+                ui.label("Cột ngang · Workspace riêng");
+                components::input(ui, &mut wm.umbriel_workspace, "Tên workspace");
+                ui.add(
+                    egui::DragValue::new(&mut wm.umbriel_fixed_width)
+                        .range(0..=4096)
+                        .suffix(" px logical"),
+                );
+                ui.label("0 là chia theo viewport. Chiều rộng cố định có thể cuộn ngang.");
+            }
+            if !scrolling {
+                egui::ComboBox::from_id_salt("desktop-layout")
+                    .selected_text(format!("{:?}", wm.layout))
+                    .show_ui(ui, |ui| {
+                        for (layout, label) in [
+                            (Layout::Auto, "Tự động"),
+                            (Layout::TwoThree, "2 trên · 3 dưới"),
+                            (Layout::ThreeTwo, "3 trên · 2 dưới"),
+                            (Layout::Grid, "Lưới"),
+                            (Layout::Horizontal, "Hàng ngang"),
+                            (Layout::Vertical, "Hàng dọc"),
+                            (Layout::MainSecondary, "Chính và phụ"),
+                            (Layout::Cascade, "Xếp lớp"),
+                            (Layout::Custom, "Tự chọn"),
+                        ] {
+                            ui.selectable_value(&mut wm.layout, layout, label);
+                        }
+                    });
+            }
             ui.checkbox(&mut wm.auto_arrange, "Tự sắp xếp khi mở tất cả");
             ui.add(
                 egui::DragValue::new(&mut wm.gap_logical_px)
@@ -626,7 +646,8 @@ impl App {
                     let _ = self.tx.send(Task::MonitorList);
                 }
             });
-            if wm.layout == Layout::Custom
+            if !scrolling
+                && wm.layout == Layout::Custom
                 && count > 0
                 && ui.button("Tạo bố cục từ lưới").clicked()
                 && let Ok(slots) = layout::slots(Layout::Grid, count, &[])
@@ -644,7 +665,11 @@ impl App {
                 .iter_mut()
                 .find(|x| x.name == wm.custom_name);
             let mut slots = layout::slots(
-                wm.layout,
+                if scrolling {
+                    Layout::Horizontal
+                } else {
+                    wm.layout
+                },
                 count,
                 selected.as_ref().map_or(&[][..], |x| x.slots.as_slice()),
             )
@@ -671,7 +696,7 @@ impl App {
                     egui::FontId::proportional(11.),
                     bento::ACCENT,
                 );
-                if wm.layout == Layout::Custom {
+                if !scrolling && wm.layout == Layout::Custom {
                     let corner = egui::Rect::from_min_size(
                         cell.max - egui::vec2(11., 11.),
                         egui::vec2(11., 11.),
@@ -698,7 +723,8 @@ impl App {
                     }
                 }
             }
-            if wm.layout == Layout::Custom
+            if !scrolling
+                && wm.layout == Layout::Custom
                 && let Some(preset) = selected
                 && preset.slots.len() == slots.len()
             {
@@ -821,15 +847,16 @@ impl App {
     }
 
     fn accounts(&mut self, ui: &mut egui::Ui) {
-        ui.separator();
-        self.desktop_actions(ui);
-        ui.label(RichText::new("Profile đăng bài").strong());
+        components::heading(ui, "Profile đăng bài");
         if components::path(ui, &mut self.profiles_dir, "Thư mục cha chứa profile") {
             self.pick(Pick::Profiles, ui.ctx());
         }
         if ui.button("Quét / làm mới profile").clicked() {
             self.scan_profiles();
         }
+        self.desktop_actions(ui);
+        components::heading(ui, "Bố trí cửa sổ");
+        self.layout_picker(ui);
         egui::CollapsingHeader::new("Nâng cao · API và Telegram Desktop")
             .open(self.api_open.then_some(true))
             .show(ui, |ui| {
@@ -906,6 +933,10 @@ impl App {
                     self.task(Task::Verify(session));
                 }
             });
+        }
+        components::heading(ui, "Danh sách tài khoản");
+        if accounts.is_empty() {
+            components::empty(ui, "Chọn thư mục cha rồi quét các profile.");
         }
         let order: Vec<_> = accounts.iter().map(|row| row.id).collect();
         self.list_actions(ui, db::List::Accounts, true);
@@ -1023,6 +1054,7 @@ impl App {
             );
             ui.checkbox(&mut self.reverse, "Tên A–Z");
         });
+        components::heading(ui, "Thứ tự ưu tiên");
         let q = self.query.to_lowercase();
         rows.retain(|g| {
             (g.title.to_lowercase().contains(&q) || g.input.to_lowercase().contains(&q))
@@ -1054,7 +1086,7 @@ impl App {
             .show_rows(ui, 30., rows.len(), |ui, range| {
                 for g in &rows[range] {
                     let selected = self.group == Some(g.id) || self.groups_marked.contains(&g.id);
-                    let row = bento::frame(selected || next.contains(&g.id), bento::COLORS[1])
+                    let row = bento::frame(selected, bento::COLORS[1])
                         .inner_margin(egui::Margin::symmetric(6, 3))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -1203,6 +1235,7 @@ impl App {
         }
     }
     fn posts(&mut self, ui: &mut egui::Ui) {
+        components::heading(ui, "Bản nháp và bài đã lưu");
         components::input(ui, &mut self.post_search, "Tìm bài theo tiêu đề");
         let term = self.post_search.to_lowercase();
         let posts = db::posts(&self.db)
@@ -1579,6 +1612,7 @@ impl App {
         }
     }
     fn schedule(&mut self, ui: &mut egui::Ui) {
+        components::heading(ui, "Lần chạy tiếp theo");
         ui.checkbox(&mut self.cfg.schedule.enabled, "Bật lịch chạy");
         ui.label(format!(
             "{} · {}",
@@ -1649,6 +1683,7 @@ impl App {
                 ],
             );
         });
+        components::heading(ui, "Phạm vi đã duyệt");
         let _ = ui.checkbox(
             &mut self.schedule_new_cycle,
             "Mở vòng mới cho từng khung đã duyệt",
@@ -1776,91 +1811,137 @@ impl App {
         }
     }
     fn capture(&mut self, ui: &mut egui::Ui) {
-        ui.collapsing("Nâng cao · Test chụp ảnh", |ui| {
-            self.capture_test_ui(ui)
-        });
         ui.checkbox(&mut self.cfg.capture.enabled, "Tạo bằng chứng sau khi đăng");
-        ui.radio_value(
+        components::heading(ui, "Cách lấy ảnh");
+        components::segmented(
+            ui,
             &mut self.cfg.capture.mode,
-            core::CaptureMode::IndividualComposite,
-            "Ảnh Telegram Desktop khi khả dụng",
+            &[
+                (
+                    core::CaptureMode::IndividualComposite,
+                    "▣ Chụp riêng + ghép",
+                ),
+                (core::CaptureMode::ScreenLayout, "▤ Chụp chung"),
+                (core::CaptureMode::Receipt, "Biên nhận metadata"),
+            ],
         );
-        ui.radio_value(
-            &mut self.cfg.capture.mode,
-            core::CaptureMode::Receipt,
-            "Biên nhận PNG từ metadata",
+        match self.cfg.capture.mode {
+            core::CaptureMode::IndividualComposite => {
+                components::heading(ui, "Kích thước yêu cầu");
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut self.cfg.capture.width_px)
+                            .range(160..=4096)
+                            .suffix(" px rộng"),
+                    );
+                    ui.add(
+                        egui::DragValue::new(&mut self.cfg.capture.height_px)
+                            .range(120..=4096)
+                            .suffix(" px cao"),
+                    );
+                    for (width, height) in [(900, 700), (720, 720), (1280, 720), (720, 1280)] {
+                        if ui.small_button(format!("{width}×{height}")).clicked() {
+                            self.cfg.capture.width_px = width;
+                            self.cfg.capture.height_px = height;
+                        }
+                    }
+                });
+                components::heading(ui, "Bố cục ảnh ghép");
+                components::segmented(
+                    ui,
+                    &mut self.cfg.capture.composite_layout,
+                    &[
+                        (core::layout::Layout::TwoThree, "2–3"),
+                        (core::layout::Layout::ThreeTwo, "3–2"),
+                        (core::layout::Layout::Grid, "Lưới"),
+                        (core::layout::Layout::Horizontal, "Ngang"),
+                        (core::layout::Layout::Vertical, "Dọc"),
+                    ],
+                );
+                ui.checkbox(&mut self.cfg.capture.save_combined, "Lưu ảnh ghép");
+            }
+            core::CaptureMode::ScreenLayout => {
+                components::heading(ui, "Màn hình và khu vực");
+                if cfg!(target_os = "linux") {
+                    ui.horizontal_wrapped(|ui| {
+                        egui::ComboBox::from_id_salt("capture-output")
+                            .selected_text(if self.cfg.capture.umbriel_output == "auto" {
+                                "Màn hình của cửa sổ"
+                            } else {
+                                &self.cfg.capture.umbriel_output
+                            })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut self.cfg.capture.umbriel_output,
+                                    "auto".into(),
+                                    "Màn hình của cửa sổ",
+                                );
+                                for output in &self.desktop_monitors {
+                                    ui.selectable_value(
+                                        &mut self.cfg.capture.umbriel_output,
+                                        output.name.clone(),
+                                        &output.name,
+                                    );
+                                }
+                            });
+                        if ui.small_button("Lấy danh sách màn hình").clicked() {
+                            let _ = self.tx.send(Task::MonitorList);
+                        }
+                    });
+                    components::segmented(
+                        ui,
+                        &mut self.cfg.capture.full_output,
+                        &[(false, "Vùng cửa sổ"), (true, "Toàn màn hình")],
+                    );
+                    if self.cfg.capture.full_output {
+                        ui.label("Toàn màn hình có thể chứa nội dung riêng tư. Chỉ chụp khi cửa sổ đã xác nhận phủ kín và vùng chụp không có lớp phủ.");
+                    }
+                } else {
+                    ui.label("Hãy chọn chụp riêng hoặc gắn ảnh đã đối chiếu trên Windows.");
+                }
+            }
+            core::CaptureMode::Receipt => {
+                ui.label("Biên nhận dùng thông tin bài đăng từ Telegram.");
+            }
+        }
+        ui.checkbox(
+            &mut self.cfg.capture.close_auto_opened_after_run,
+            "Đóng cửa sổ do lượt mở",
         );
-        ui.radio_value(
-            &mut self.cfg.capture.mode,
-            core::CaptureMode::ScreenLayout,
-            "Chụp chung màn hình",
-        );
-        ui.horizontal_wrapped(|ui| {
+        ui.collapsing("Nâng cao", |ui| {
+            components::heading(ui, "Lưu ảnh");
+            components::segmented(
+                ui,
+                &mut self.cfg.capture.format,
+                &[
+                    (core::ImageFormat::Png, "PNG"),
+                    (core::ImageFormat::Jpeg, "JPEG"),
+                ],
+            );
+            if components::path(ui, &mut self.cfg.capture.output_directory, "Thư mục ảnh") {
+                self.pick(Pick::CaptureDir, ui.ctx());
+            }
+            ui.checkbox(&mut self.cfg.capture.save_individual, "Giữ ảnh riêng");
             ui.checkbox(&mut self.cfg.capture.auto_open, "Mở profile khi cần");
             ui.checkbox(
                 &mut self.cfg.capture.restore_window_geometry,
                 "Khôi phục hình học",
             );
-            ui.checkbox(
-                &mut self.cfg.capture.close_auto_opened_after_run,
-                "Đóng cửa sổ do lượt mở",
-            );
-            ui.checkbox(&mut self.cfg.capture.save_individual, "Giữ ảnh riêng");
-            ui.checkbox(&mut self.cfg.capture.save_combined, "Lưu ảnh ghép");
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::DragValue::new(&mut self.cfg.capture.composite_gap_px)
+                        .range(0..=256)
+                        .prefix("Khoảng cách ghép "),
+                );
+                ui.add(
+                    egui::DragValue::new(&mut self.cfg.capture.windows_per_batch)
+                        .range(1..=20)
+                        .prefix("Ảnh mỗi đợt "),
+                );
+            });
+            components::heading(ui, "Kiểm tra chụp ảnh");
+            self.capture_test_ui(ui);
         });
-        ui.horizontal_wrapped(|ui| {
-            ui.add(
-                egui::DragValue::new(&mut self.cfg.capture.width_px)
-                    .range(160..=4096)
-                    .suffix(" px rộng"),
-            );
-            ui.add(
-                egui::DragValue::new(&mut self.cfg.capture.height_px)
-                    .range(120..=4096)
-                    .suffix(" px cao"),
-            );
-            for (width, height) in [(900, 700), (720, 720), (1280, 720), (720, 1280)] {
-                if ui.small_button(format!("{width}×{height}")).clicked() {
-                    self.cfg.capture.width_px = width;
-                    self.cfg.capture.height_px = height;
-                }
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Ảnh ghép");
-            for (mode, label) in [
-                (core::layout::Layout::TwoThree, "2–3"),
-                (core::layout::Layout::ThreeTwo, "3–2"),
-                (core::layout::Layout::Grid, "Lưới"),
-                (core::layout::Layout::Horizontal, "Ngang"),
-                (core::layout::Layout::Vertical, "Dọc"),
-            ] {
-                ui.selectable_value(&mut self.cfg.capture.composite_layout, mode, label);
-            }
-            ui.add(
-                egui::DragValue::new(&mut self.cfg.capture.composite_gap_px)
-                    .range(0..=256)
-                    .prefix("Gap "),
-            );
-            ui.selectable_value(&mut self.cfg.capture.format, core::ImageFormat::Png, "PNG");
-            ui.selectable_value(
-                &mut self.cfg.capture.format,
-                core::ImageFormat::Jpeg,
-                "JPEG",
-            );
-        });
-        ui.label(format!(
-            "Nền tảng {} · Có thể gắn ảnh Desktop đã đối chiếu",
-            platform::display_server()
-        ));
-        if components::path(ui, &mut self.cfg.capture.output_directory, "Thư mục ảnh") {
-            self.pick(Pick::CaptureDir, ui.ctx());
-        }
-        ui.add(
-            egui::DragValue::new(&mut self.cfg.capture.windows_per_batch)
-                .range(1..=20)
-                .prefix("Ảnh mỗi batch "),
-        );
         components::heading(ui, "Thư viện ảnh");
         components::input(
             ui,
@@ -1965,7 +2046,7 @@ impl App {
             }
             if ui
                 .add_enabled(
-                    self.capture_id > 0 && self.capture_checked && backend == "win32_printwindow",
+                    self.capture_id > 0 && self.capture_checked && backend != "manual",
                     egui::Button::new("Chụp cửa sổ đã đối chiếu"),
                 )
                 .clicked()
@@ -2518,14 +2599,10 @@ impl App {
     }
 
     fn report(&mut self, ui: &mut egui::Ui) {
-        ui.collapsing("Nâng cao · Test báo cáo", |ui| self.report_test_ui(ui));
+        components::heading(ui, "Tài khoản báo cáo");
         let identity = report::identity(&self.db).ok().flatten();
         let target = report::target(&self.db).ok().flatten();
-        ui.add_enabled(
-            identity.is_some() && target.is_some(),
-            egui::Checkbox::new(&mut self.cfg.report.enabled, "Tự động gửi báo cáo"),
-        );
-        if let Some(info) = identity {
+        if let Some(info) = &identity {
             self.avatar(ui, info["avatar"].as_str().unwrap_or(""));
             ui.label(format!(
                 "{} · @{} · Đã xác thực",
@@ -2590,7 +2667,7 @@ impl App {
                 }
             });
         }
-        ui.separator();
+        components::heading(ui, "Nhóm nhận báo cáo");
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.report_link)
@@ -2617,7 +2694,7 @@ impl App {
             self.task(Task::Target(self.report_link.clone()));
             self.report_allowed = false;
         }
-        if let Some(info) = target {
+        if let Some(info) = &target {
             self.avatar(ui, info["avatar"].as_str().unwrap_or(""));
             ui.label(format!(
                 "{} · ID {}",
@@ -2625,7 +2702,11 @@ impl App {
                 info["peer"]
             ));
         }
-        components::heading(ui, "Thời điểm gửi");
+        components::heading(ui, "Thiết lập gửi");
+        ui.add_enabled(
+            identity.is_some() && target.is_some(),
+            egui::Checkbox::new(&mut self.cfg.report.enabled, "Tự động gửi báo cáo"),
+        );
         components::segmented(
             ui,
             &mut self.cfg.report.timing,
@@ -2651,6 +2732,11 @@ impl App {
                 }
             });
         ui.checkbox(&mut self.cfg.report.summary, "Kèm tổng kết");
+        ui.checkbox(&mut self.cfg.report.as_file, "Gửi ảnh dạng file");
+        if self.cfg.report.timing == core::ReportTiming::Daily {
+            ui.horizontal(|ui| components::time(ui, &mut self.cfg.report.daily_time));
+        }
+        components::heading(ui, "Xem trước và gửi thử");
         ui.horizontal(|ui| {
             if ui.button("Xem trước").clicked() {
                 self.report_preview = !self.report_preview;
@@ -2663,10 +2749,12 @@ impl App {
                 self.test_allowed = false;
             }
         });
-        ui.checkbox(
-            &mut self.test_allowed,
-            "Duyệt gửi một tin thử vào nhóm đã lưu",
-        );
+        if target.is_some() {
+            ui.checkbox(
+                &mut self.test_allowed,
+                "Duyệt gửi một tin thử vào nhóm đã lưu",
+            );
+        }
         if self.report_preview {
             match report::summary(
                 &self.db,
@@ -2684,31 +2772,31 @@ impl App {
             }
         }
         ui.collapsing("Nâng cao", |ui| {
-            ui.checkbox(&mut self.cfg.report.as_file, "Gửi ảnh dạng file");
-            ui.label("Giờ tổng hợp");
-            ui.horizontal(|ui| components::time(ui, &mut self.cfg.report.daily_time));
             if components::path(ui, &mut self.cfg.report.output_directory, "Thư mục báo cáo") {
                 self.pick(Pick::ReportDir, ui.ctx());
             }
             ui.label("Mẫu tổng kết");
             ui.text_edit_multiline(&mut self.cfg.report.template);
+            components::heading(ui, "Kiểm thử báo cáo có ảnh");
+            self.report_test_ui(ui);
+            components::heading(ui, "Lịch sử gửi và đối soát");
+            let items = report::history(&self.db).unwrap_or_default();
+            for item in items.into_iter().take(10) {
+                ui.horizontal(|ui| {
+                    ui.label(format!(
+                        "#{} · {} · {} ảnh",
+                        item.id,
+                        local_state(&item.state),
+                        item.images
+                    ));
+                    if matches!(item.state.as_str(), "failed" | "uncertain" | "sending")
+                        && ui.small_button("Gửi lại / đối soát").clicked()
+                    {
+                        self.task(Task::Retry(item.id));
+                    }
+                });
+            }
         });
-        let items = report::history(&self.db).unwrap_or_default();
-        for item in items.into_iter().take(10) {
-            ui.horizontal(|ui| {
-                ui.label(format!(
-                    "#{} · {} · {} ảnh",
-                    item.id,
-                    local_state(&item.state),
-                    item.images
-                ));
-                if matches!(item.state.as_str(), "failed" | "uncertain" | "sending")
-                    && ui.small_button("Gửi lại / đối soát").clicked()
-                {
-                    self.task(Task::Retry(item.id));
-                }
-            });
-        }
     }
 }
 

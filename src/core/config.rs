@@ -112,6 +112,8 @@ pub struct Capture {
     pub enabled: bool,
     pub mode: CaptureMode,
     pub windows_per_batch: usize,
+    pub umbriel_output: String,
+    pub full_output: bool,
     pub output_directory: String,
     pub width_px: u32,
     pub height_px: u32,
@@ -131,6 +133,8 @@ impl Default for Capture {
             enabled: true,
             mode: CaptureMode::IndividualComposite,
             windows_per_batch: 5,
+            umbriel_output: "auto".into(),
+            full_output: false,
             output_directory: "screenshots".into(),
             width_px: 900,
             height_px: 700,
@@ -170,6 +174,9 @@ pub struct WindowManagement {
     pub reuse_existing: bool,
     pub custom_layouts: Vec<super::layout::CustomLayout>,
     pub custom_name: String,
+    pub umbriel_scrolling: bool,
+    pub umbriel_workspace: String,
+    pub umbriel_fixed_width: u32,
 }
 impl Default for WindowManagement {
     fn default() -> Self {
@@ -181,6 +188,9 @@ impl Default for WindowManagement {
             reuse_existing: true,
             custom_layouts: Vec::new(),
             custom_name: String::new(),
+            umbriel_scrolling: false,
+            umbriel_workspace: "BG_PR3A".into(),
+            umbriel_fixed_width: 0,
         }
     }
 }
@@ -238,6 +248,8 @@ impl Config {
             || self.capture.composite_gap_px > 256
             || super::parse_background(&self.capture.composite_background).is_err()
             || self.window_management.gap_logical_px > 100
+            || self.window_management.umbriel_fixed_width > 4096
+            || self.window_management.umbriel_workspace.trim().is_empty()
             || !(36..=44).contains(&self.ui.start_button_height_logical_px)
             || self.window_management.custom_layouts.iter().any(|item| {
                 item.name.trim().is_empty()

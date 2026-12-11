@@ -1,7 +1,12 @@
 # Nhật ký thay đổi BG_PR3A
 
+## 2.3.0
 
-
+- Tách dashboard thành dải sáu mô-đun, vùng vận hành có hàng đợi hoặc tiến độ và Inspector cuộn độc lập.
+- Tổ chức lại các mục trong Inspector cho tài khoản, nhóm, kho bài, lịch, ảnh và báo cáo.
+- Thêm đường IPC cho bố cục Scrolling trên Umbriel và backend chụp Wayland SHM với phương án cắt vùng output qua grim.
+- Bổ sung thiết lập workspace, độ rộng cột và chế độ chụp vào TOML, giữ mặc định tương thích với cấu hình đã lưu.
+- Kiểm thử Linux bằng fixture IPC và giao diện thực. Xác nhận trên Umbriel thật vẫn cần môi trường có DRM.
 
 ## 2.2.0
 

@@ -34,9 +34,9 @@ pub fn frame(selected: bool, color: Color32) -> egui::Frame {
         .stroke(Stroke::new(
             if selected { 3. } else { 2. },
             if selected {
-                color.gamma_multiply(0.62)
+                color
             } else {
-                BORDER
+                color.gamma_multiply(0.55)
             },
         ))
         .corner_radius(7)
@@ -91,9 +91,9 @@ pub fn metric_card(
     let width = ui.available_width();
     let response = frame(selected, COLORS[id])
         .show(ui, |ui| {
-            ui.set_min_size(vec2((width - 26.).max(0.), height - 20.));
-            ui.set_max_width((width - 26.).max(0.));
-            let content = (width - 26.).max(0.);
+            ui.set_min_size(vec2((width - 29.).max(0.), height - 20.));
+            ui.set_max_width((width - 29.).max(0.));
+            let content = (width - 29.).max(0.);
             ui.allocate_ui_with_layout(
                 vec2(content, height - 20.),
                 egui::Layout::left_to_right(egui::Align::Center),
@@ -142,7 +142,14 @@ pub fn metric_card(
 }
 
 pub fn row(ui: &mut egui::Ui, columns: &[usize], mut draw: impl FnMut(&mut egui::Ui, usize)) {
-    let capacity = ((ui.available_width() + 9.) / 151.).floor().max(1.) as usize;
+    let width = ui.available_width();
+    let capacity = if width >= 900. {
+        6
+    } else if width >= 480. {
+        3
+    } else {
+        2
+    };
     for line in columns.chunks(capacity.min(columns.len())) {
         ui.columns(line.len(), |uis| {
             for (ui, id) in uis.iter_mut().zip(line) {
@@ -156,7 +163,8 @@ pub fn schedule(ui: &mut egui::Ui, date: &str, state: &str, selected: bool) -> b
     let width = ui.available_width();
     let response = frame(selected, COLORS[4])
         .show(ui, |ui| {
-            ui.set_min_width((width - 26.).max(0.));
+            ui.set_min_size(vec2((width - 29.).max(0.), 66.));
+            ui.set_max_width((width - 29.).max(0.));
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(29., 29.), egui::Sense::hover());
                 let c = rect.center();
@@ -165,10 +173,8 @@ pub fn schedule(ui: &mut egui::Ui, date: &str, state: &str, selected: bool) -> b
                 ui.painter().line_segment([c, pos2(c.x + 5., c.y)], stroke);
                 ui.painter().line_segment([pos2(c.x, c.y - 7.), c], stroke);
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("Lịch chạy tiếp theo").small().color(MUTED));
-                    ui.label(RichText::new(date).strong());
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new("Lịch chạy").small().color(MUTED));
+                    ui.add(egui::Label::new(RichText::new(date).strong()).truncate());
                     ui.label(RichText::new(state).small().color(COLORS[4]));
                 });
             });

@@ -17,7 +17,7 @@ pub struct Window {
     pub area: Area,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Area {
     pub x: i32,
     pub y: i32,
@@ -106,6 +106,22 @@ pub fn batch(
             return Err("Không tìm thấy màn hình khả dụng".into());
         }
         let monitor = outputs.remove(index);
+        #[cfg(target_os = "linux")]
+        if wm.umbriel_scrolling {
+            let targets: Vec<_> = windows.iter().map(|(win, _)| win.clone()).collect();
+            let result = super::scrolling::arrange(&targets, &monitor, wm);
+            let (state, detail) = match result {
+                Ok(detail) => ("complete", detail),
+                Err(err) => ("failed", err.to_string()),
+            };
+            statuses.extend(windows.into_iter().map(|(_, profile)| super::Status {
+                account: profile.id,
+                name: profile.name,
+                state: state.into(),
+                detail: detail.clone(),
+            }));
+            return Ok(statuses);
+        }
         let custom = wm
             .custom_layouts
             .iter()
@@ -194,7 +210,7 @@ pub fn umbriel_socket() -> Option<std::path::PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
-fn request(payload: serde_json::Value) -> Result<serde_json::Value> {
+pub(super) fn request(payload: serde_json::Value) -> Result<serde_json::Value> {
     use std::io::{BufRead, BufReader, Read, Write};
     let mut stream = std::os::unix::net::UnixStream::connect(
         umbriel_socket().ok_or("Không có IPC Umbriel khả dụng")?,
