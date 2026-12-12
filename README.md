@@ -1,22 +1,22 @@
 # BG_PR3A
 
-## Xoay mẫu A/B hằng ngày
+## Dùng mẫu A, B, C và D
 
-1. Nhập tin, chọn **Hệ A** hoặc **Hệ B**, bấm **Lưu làm mẫu**. Với mẫu cũ, mở **Tin nhắn**, chọn mẫu, chọn hệ rồi lưu lại.
-2. Chọn **Mẫu → Xoay A/B mỗi ngày** một lần. App lưu `posts.daily_ab` và dùng cho lượt thủ công lẫn lịch. Chọn một preset thường để tắt. Gõ trực tiếp sẽ thay nội dung của lượt thủ công hiện tại.
-3. Bấm **Xem trước** để xem tài khoản, hệ và nội dung hoặc bấm **Gửi** ngay.
+1. Nhập hoặc dán tin nhắn. Bấm **Thêm vào A**, **Thêm vào B**, **Thêm vào C** hoặc **Thêm vào D**. Mẫu cũ có thể mở lại từ thẻ **Tin nhắn**.
+2. Đánh dấu hệ muốn dùng. Hệ trống tự tắt. Bỏ dấu để tạm ngừng dùng hệ mà vẫn giữ mẫu. Khi thêm mẫu đầu tiên, app dùng trạng thái đã lưu.
+3. Chọn **Xoay hệ mỗi ngày** để lưu lựa chọn cho cả gửi thủ công và lịch. **Xem trước** hiển thị tài khoản, nhóm và mẫu. Bấm **Gửi** để chạy.
 
-Với 5 tài khoản gửi sẵn sàng và 5 nhóm, mỗi lượt phân 2 tài khoản hệ A và 3 hệ B. Sau 5 ngày, mỗi tài khoản có 2 ngày A và 3 ngày B nếu danh sách giữ nguyên. Mỗi hệ xoay mẫu theo ngày địa phương, quay lại đầu khi hết. Mỗi tài khoản giữ cùng mẫu trong ngày khi danh sách và thứ tự không đổi. Lượt ngắn tiếp tục theo số nhóm đã xử lý trong vòng. Với số tài khoản khác, app làm tròn tỷ lệ 2/5 hoặc luân phiên A và B nếu chỉ có một tài khoản. Mẫu **Chung** nằm ngoài hai hệ.
+Trọng số mặc định là 2, 3, 1, 1 theo thứ tự A, B, C, D. Khi chỉ dùng A và B với 5 tài khoản, mỗi ngày có 2 tài khoản A và 3 tài khoản B. Khi bật cả bốn hệ với 5 tài khoản, phân bổ thay đổi từng ngày. Trong 7 ngày ổn định, tổng số lượt tài khoản theo hệ là 10, 15, 5, 5. Điều chỉnh trong phần tỷ lệ hoặc `posts.pool_weights`. Các công tắc được lưu ở `posts.enabled_pools`, chế độ tự động dùng khóa cũ `posts.daily_ab`.
 
 ## Soạn tin và gắn liên kết
 
 Bôi đen chữ hoặc emoji, chọn **Gắn link**, nhập URL HTTPS rồi bấm **Áp dụng**. Đặt con trỏ trong liên kết để sửa hoặc gỡ. Các đoạn trùng chữ có thể trỏ tới những địa chỉ khác nhau.
 
-Dán Markdown như `**[Tham gia](https://t.me/example1) và [Tham gia](https://t.me/example2)**`. Nếu clipboard chỉ chứa chữ thường, dùng chức năng sao chép dạng Markdown để giữ URL. Mở **Nhóm** để nhập danh sách, **Thống kê** để xem các thẻ tổng quan.
+Dán Markdown như `**[Tham gia](https://t.me/example1) và [Tham gia](https://t.me/example2)**`. App ưu tiên HTML có định dạng trùng với chữ đã sao chép. Dạng chữ thường như `Tham gia (https://t.me/example1)` được nhận diện theo dòng và vị trí emoji. Nếu cần chỉ rõ ranh giới, dùng Markdown hoặc bôi đen chữ rồi gắn link. Mở **Nhóm** để nhập danh sách, bấm từng thẻ trên màn hình chính để xem chi tiết.
 
 ## Gửi tin nhắn
 
-Nhập nội dung ngay trên màn hình chính hoặc chọn mẫu có sẵn, chỉnh số nhóm nếu cần rồi bấm **Gửi**. Có thể lưu nội dung bằng **Lưu làm mẫu**. Tin nhập trực tiếp chỉ dùng cho lượt thủ công, không thay đổi lịch gửi.
+Nhập nội dung ngay trên màn hình chính hoặc chọn mẫu có sẵn, chỉnh số nhóm nếu cần rồi bấm **Gửi**. Bấm **Thêm vào A** để lưu vào hệ A. Tin nhập trực tiếp chỉ dùng cho lượt thủ công, không thay đổi lịch gửi.
 
 App tự chọn tài khoản gửi đang bật đã đăng nhập, bỏ qua tài khoản báo cáo và nhóm đã nhận trong vòng. Khi đến lượt, app kiểm tra thành viên và tham gia nếu cần. Một tin dùng được cho nhiều lượt. Chế độ luân phiên quay lại đầu danh sách khi hết mẫu. Telegram có thể yêu cầu chờ hoặc duyệt thành viên.
 

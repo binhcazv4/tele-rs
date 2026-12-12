@@ -970,6 +970,38 @@ fn daily_ab_rotates_accounts_and_templates_without_consuming_preview() -> Result
     assert_eq!(counts.len(), 5);
     assert!(counts.values().all(|n| *n == 2));
     assert_eq!(versions.len(), 8);
+    for pool in [core::MessagePool::C, core::MessagePool::D] {
+        db::save_post(
+            &mut db,
+            None,
+            &PostData {
+                pool: Some(pool),
+                preset: "plain".into(),
+                content: pool.label().into(),
+                ..Default::default()
+            },
+        )?;
+    }
+    let mut totals = [0; 4];
+    for day in 0..7 {
+        for entry in core::preview_daily(&db, &cfg, start + chrono::Duration::days(day))?.entries {
+            let index = core::MessagePool::ALL
+                .iter()
+                .position(|pool| pool.label() == entry.preset)
+                .unwrap();
+            totals[index] += 1;
+        }
+    }
+    assert_eq!(totals, [10, 15, 5, 5]);
+    cfg.posts.enabled_pools = [false, false, true, false];
+    assert!(
+        core::preview_daily(&db, &cfg, start)?
+            .entries
+            .iter()
+            .all(|entry| entry.preset == "Hệ C")
+    );
+    cfg.posts.enabled_pools = [false; 4];
+    assert!(core::preview_daily(&db, &cfg, start).is_err());
     cfg.posts.message = Some("Tin riêng".into());
     assert!(
         core::preview_daily(&db, &cfg, start)?

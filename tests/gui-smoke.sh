@@ -19,14 +19,14 @@ for _ in {1..50}; do
   sleep 0.2
 done
 if [[ -n "$window" && -f "$test_dir/data/state.db" ]]; then
-  # Open Accounts from the compact navigation bar, even after resize.
+  # Open Accounts from the compact Bento cards, even after resize.
   xdotool windowfocus "$window" windowsize "$window" 1080 690
   sleep 0.4
-  xdotool mousemove --window "$window" 55 69 click 1
+  xdotool mousemove --window "$window" 70 100 click 1
 
   for _ in {1..30}; do
     if grep -q '"module":0,"inspector":true' "$test_dir/data/ui-state.json" 2>/dev/null; then
-      echo "BG_PR3A opened the Accounts Inspector from the navigation bar"
+      echo "BG_PR3A opened the Accounts Inspector from the Bento cards"
       exit 0
     fi
     if ! kill -0 "$pid" 2>/dev/null; then break; fi

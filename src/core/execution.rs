@@ -114,44 +114,53 @@ pub(crate) fn preview_dashboard(
 
 struct DailyPools {
     day: usize,
-    messages: [Vec<(i64, PostData, String)>; 2],
+    messages: [Vec<(i64, PostData, String)>; 4],
+    wheel: Vec<usize>,
 }
 
 impl DailyPools {
-    fn load(db: &Connection, day: usize) -> Result<Self> {
-        let mut messages = [Vec::new(), Vec::new()];
+    fn load(db: &Connection, day: usize, cfg: &super::Posts) -> Result<Self> {
+        let mut messages: [Vec<_>; 4] = std::array::from_fn(|_| Vec::new());
         let mut stmt = db.prepare(
             "SELECT v.id,v.data,t.body FROM posts p
             JOIN post_versions v ON v.id=(SELECT MAX(id) FROM post_versions WHERE post=p.id)
             JOIN presets t ON t.id=p.preset
-            WHERE json_extract(v.data,'$.pool') IN ('A','B') ORDER BY p.id",
+            WHERE json_extract(v.data,'$.pool') IN ('A','B','C','D') ORDER BY p.id",
         )?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             let post: PostData = serde_json::from_str(&row.get::<_, String>(1)?)?;
-            let index = usize::from(post.pool == Some(super::MessagePool::B));
+            let Some(pool) = post.pool else { continue };
+            let index = pool as usize;
             messages[index].push((row.get(0)?, post, row.get(2)?));
         }
-        if messages.iter().any(Vec::is_empty) {
-            return Err("Cần lưu ít nhất một mẫu ở mỗi hệ A và B".into());
+        // Interleave the slots so shorter batches also alternate between pools.
+        let mut wheel = Vec::new();
+        for level in 0..cfg.pool_weights.iter().copied().max().unwrap_or(0) {
+            for (index, items) in messages.iter().enumerate() {
+                if cfg.enabled_pools[index] && !items.is_empty() && cfg.pool_weights[index] > level
+                {
+                    wheel.push(index);
+                }
+            }
         }
-        Ok(Self { day, messages })
+        if wheel.is_empty() {
+            return Err("Bật ít nhất một hệ có mẫu tin nhắn".into());
+        }
+        Ok(Self {
+            day,
+            messages,
+            wheel,
+        })
     }
 
-    fn select(&self, account_index: usize, count: usize) -> &(i64, PostData, String) {
-        // Move the two A slots around the active roster, keeping assignments stable all day.
-        let slot = (account_index + count - self.day % count) % count;
-        let a_count = if count == 1 {
-            usize::from(self.day.is_multiple_of(2))
-        } else {
-            (count * 2 + 2) / 5
-        };
-        let (pool, offset) = if slot < a_count {
-            (0, a_count - slot - 1)
-        } else {
-            (1, count - slot - 1)
-        };
+    fn select(&self, account_index: usize) -> &(i64, PostData, String) {
+        let position = self.day + account_index;
+        let pool = self.wheel[position % self.wheel.len()];
         let choices = &self.messages[pool];
+        let offset = (0..account_index)
+            .filter(|i| self.wheel[(self.day + i) % self.wheel.len()] == pool)
+            .count();
         &choices[(self.day + offset) % choices.len()]
     }
 }
@@ -174,7 +183,7 @@ fn preview_for(
         "SELECT v.id,v.data,presets.body FROM posts p
         JOIN post_versions v ON v.id=(SELECT MAX(id) FROM post_versions WHERE post=p.id)
         JOIN presets ON presets.id=p.preset
-        WHERE (?1 IS NULL OR p.preset=?1) AND p.preset!='__direct'
+        WHERE (?1 IS NULL OR p.preset=?1) AND p.preset!='__direct' AND json_extract(v.data,'$.pool') IS NULL
         ORDER BY (SELECT MAX(i.id) FROM publish_intents i JOIN post_versions old ON old.id=i.version
                   WHERE old.post=p.id AND i.state='confirmed'),p.id",
     )?;
@@ -197,6 +206,7 @@ fn preview_for(
         Some(DailyPools::load(
             db,
             config.local(now).date_naive().num_days_from_ce() as usize,
+            &config.posts,
         )?)
     } else {
         None
@@ -250,8 +260,7 @@ fn preview_for(
             .optional()?
             .unwrap_or(0);
         if let Some(pools) = &pools {
-            let (version, post, body) =
-                pools.select(allocated % publishers.len(), publishers.len());
+            let (version, post, body) = pools.select(allocated % publishers.len());
             let rendered = render(body, post)?;
             let hashes = if hash_attachments {
                 media_hashes(&rendered)?

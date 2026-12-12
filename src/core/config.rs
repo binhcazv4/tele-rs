@@ -88,12 +88,23 @@ pub enum Mode {
     SamePost,
     DifferentPostPerGroup,
 }
+fn enabled_pools() -> [bool; 4] {
+    [true; 4]
+}
+fn pool_weights() -> [u8; 4] {
+    [2, 3, 1, 1]
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Posts {
     pub default_preset: String,
     #[serde(default)]
     pub daily_ab: bool,
+    #[serde(default = "enabled_pools")]
+    pub enabled_pools: [bool; 4],
+    #[serde(default = "pool_weights")]
+    pub pool_weights: [u8; 4],
     #[serde(skip)]
     pub message: Option<String>,
 }
@@ -266,6 +277,7 @@ impl Config {
             || self.schedule.times.len() > 48
             || self.capture.output_directory.trim().is_empty()
             || self.report.output_directory.trim().is_empty()
+            || self.posts.pool_weights.contains(&0)
             || self.posts.default_preset.trim().is_empty()
             || !matches!(
                 self.logging.level.as_str(),

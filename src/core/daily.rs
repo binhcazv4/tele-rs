@@ -20,7 +20,7 @@ pub fn review(db: &mut Connection, config: &Config) -> Result<Review> {
         preset: if config.posts.message.is_some() {
             "Nhập trực tiếp".into()
         } else if config.posts.daily_ab {
-            "Xoay A/B".into()
+            "Xoay hệ".into()
         } else {
             config.posts.default_preset.clone()
         },

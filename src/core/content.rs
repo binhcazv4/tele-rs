@@ -6,13 +6,21 @@ use std::{collections::BTreeMap, path::Path};
 pub enum MessagePool {
     A,
     B,
+    C,
+    D,
 }
 
 impl MessagePool {
+    pub const ALL: [Self; 4] = [Self::A, Self::B, Self::C, Self::D];
+    pub fn button(self) -> &'static str {
+        ["Thêm vào A", "Thêm vào B", "Thêm vào C", "Thêm vào D"][self as usize]
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::A => "Hệ A",
             Self::B => "Hệ B",
+            Self::C => "Hệ C",
+            Self::D => "Hệ D",
         }
     }
 }

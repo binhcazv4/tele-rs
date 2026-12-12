@@ -3,6 +3,7 @@ mod components;
 mod composer;
 mod dashboard;
 mod lists;
+mod paste;
 mod service;
 mod tray;
 
@@ -110,7 +111,6 @@ struct App {
     group_notes: String,
     groups_marked: std::collections::BTreeSet<i64>,
     delete: bool,
-    quick_pool: Option<core::MessagePool>,
     post_id: Option<i64>,
     post: PostData,
     variables: String,
@@ -316,7 +316,6 @@ impl App {
             group_notes: String::new(),
             groups_marked: Default::default(),
             delete: false,
-            quick_pool: None,
             post_id: None,
             draft_snapshot: serde_json::to_string(&draft).unwrap_or_default(),
             composer: Default::default(),
@@ -1236,6 +1235,13 @@ impl App {
                     {
                         self.post_id = Some(*id);
                         self.post = post.clone();
+                        self.post.formatting |=
+                            self.post.content.contains("](") || self.post.content.contains("**");
+                        let normalized = paste::normalize(&self.post.content);
+                        if normalized != self.post.content {
+                            self.post.content = normalized;
+                            self.post.formatting = true;
+                        }
                         self.variables =
                             serde_json::to_string_pretty(&post.variables).unwrap_or_default();
                     }
@@ -1253,7 +1259,6 @@ impl App {
             }
         });
         components::heading(ui, "Soạn tin nhắn");
-        Self::pool_picker(ui, &mut self.post.pool);
         if self.post.preset.is_empty() {
             self.post.preset = "plain".into();
         }
@@ -1439,15 +1444,9 @@ impl App {
                 Err(error) => components::error(ui, &error.to_string()),
             });
         }
-        if ui
-            .add_enabled(
-                preview.is_some_and(|item| item.is_ok()),
-                button_primary("Lưu tin nhắn"),
-            )
-            .clicked()
-        {
-            let result = db::save_post(&mut self.db, self.post_id, &self.post);
-            if let Some(id) = self.outcome(result, "Đã lưu tin nhắn") {
+        if let Some(pool) = Self::add_buttons(ui, preview.is_some_and(|item| item.is_ok())) {
+            self.post.pool = Some(pool);
+            if let Some(id) = self.save_to_pool(self.post.clone(), self.post_id, pool) {
                 self.post_id = Some(id);
             }
         }
@@ -1491,12 +1490,39 @@ impl App {
             });
         });
     }
-    fn pool_picker(ui: &mut egui::Ui, pool: &mut Option<core::MessagePool>) {
-        ui.horizontal(|ui| {
-            ui.selectable_value(pool, None, "Chung");
-            ui.selectable_value(pool, Some(core::MessagePool::A), "Hệ A");
-            ui.selectable_value(pool, Some(core::MessagePool::B), "Hệ B");
+    fn add_buttons(ui: &mut egui::Ui, enabled: bool) -> Option<core::MessagePool> {
+        let mut selected = None;
+        ui.horizontal_wrapped(|ui| {
+            for pool in core::MessagePool::ALL {
+                if ui
+                    .add_enabled(enabled, egui::Button::new(pool.button()))
+                    .clicked()
+                {
+                    selected = Some(pool);
+                }
+            }
         });
+        selected
+    }
+    fn save_to_pool(
+        &mut self,
+        mut post: PostData,
+        id: Option<i64>,
+        pool: core::MessagePool,
+    ) -> Option<i64> {
+        post.pool = Some(pool);
+        let result = (|| -> Result<i64> {
+            let body: String = self.db.query_row(
+                "SELECT body FROM presets WHERE id=?",
+                [&post.preset],
+                |row| row.get(0),
+            )?;
+            core::render(&body, &post)?;
+            db::save_post(&mut self.db, id, &post)
+        })();
+        self.refreshed = None;
+        self.review = None;
+        self.outcome(result, &format!("Đã lưu vào {}", pool.label()))
     }
     fn message_picker(&mut self, ui: &mut egui::Ui) {
         let presets = self
@@ -1511,7 +1537,7 @@ impl App {
             .selected_text(if self.cfg.posts.message.is_some() {
                 "Nhập trực tiếp"
             } else if self.cfg.posts.daily_ab {
-                "Xoay A/B"
+                "Tự động"
             } else {
                 presets
                     .iter()
@@ -1522,7 +1548,7 @@ impl App {
                 if ui
                     .selectable_label(
                         self.cfg.posts.daily_ab && self.cfg.posts.message.is_none(),
-                        "Xoay A/B mỗi ngày",
+                        "Xoay hệ mỗi ngày",
                     )
                     .clicked()
                 {
@@ -1539,6 +1565,12 @@ impl App {
                     self.refreshed = None;
                 }
                 for (id, post, _) in db::posts(&self.db).unwrap_or_default().into_iter().rev() {
+                    if post
+                        .pool
+                        .is_some_and(|pool| !self.cfg.posts.enabled_pools[pool as usize])
+                    {
+                        continue;
+                    }
                     if post.preset == "plain" && post.media.is_empty() && post.variables.is_empty()
                     {
                         let label = post.content.chars().take(60).collect::<String>();
@@ -1547,7 +1579,7 @@ impl App {
                             .inner
                             .clicked()
                         {
-                            self.cfg.posts.message = Some(post.content);
+                            self.cfg.posts.message = Some(paste::normalize(&post.content));
                             self.review = None;
                             self.refreshed = None;
                         }
@@ -1574,6 +1606,18 @@ impl App {
             });
     }
     fn allocation(&mut self, ui: &mut egui::Ui) {
+        ui.collapsing("Tỷ lệ chia tài khoản", |ui| {
+            ui.label("Số càng lớn, hệ càng được dùng thường xuyên.");
+            for pool in core::MessagePool::ALL {
+                ui.horizontal(|ui| {
+                    ui.label(pool.label());
+                    ui.add(
+                        egui::DragValue::new(&mut self.cfg.posts.pool_weights[pool as usize])
+                            .range(1..=255),
+                    );
+                });
+            }
+        });
         components::heading(ui, "Nhóm mỗi lượt");
         components::stepper(ui, &mut self.cfg.campaign.groups_per_run, 1, 10_000);
         components::segmented(

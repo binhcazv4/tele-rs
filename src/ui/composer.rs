@@ -85,7 +85,7 @@ impl TextBuffer for Buffer {
     }
     fn insert_text(&mut self, value: &str, at: usize) -> usize {
         let at = at.min(self.styles.len());
-        let mut insert = Self::parse(&value.replace("\\\r\n", "\n").replace("\\\n", "\n"));
+        let mut insert = Self::parse(&super::paste::normalize(value));
         if at > 0 && self.styles.get(at) == self.styles.get(at - 1) && insert.text == value {
             insert.styles.fill(self.styles[at - 1].clone());
         }
@@ -124,7 +124,10 @@ impl Editor {
             job.wrap.max_width = width;
             ui.fonts(|f| f.layout_job(job.clone()))
         };
+        let id = ui.make_persistent_id("rich-composer");
+        super::paste::enrich(ui, id);
         let edit = egui::TextEdit::multiline(&mut buffer)
+            .id(id)
             .desired_width(f32::INFINITY)
             .desired_rows(rows)
             .hint_text("Nhập tin nhắn hoặc dán Markdown…")

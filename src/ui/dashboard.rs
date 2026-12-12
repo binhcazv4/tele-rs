@@ -31,6 +31,7 @@ pub(super) struct Dashboard {
     paused: bool,
     available: i64,
     queued: i64,
+    pool_counts: [usize; 4],
     last: String,
     blocker: Option<(usize, &'static str)>,
     cycle: i64,
@@ -56,16 +57,28 @@ impl Dashboard {
             "SELECT count(*) FROM groups g WHERE g.enabled=1 AND NOT EXISTS(SELECT 1 FROM publish_intents i WHERE i.peer=g.peer AND i.cycle=(SELECT MAX(id) FROM cycles) AND i.state!='cancelled')",
         )?;
         let posts = count("SELECT count(*) FROM posts WHERE preset!='__direct'")?;
-        let selected_posts: i64 = db.query_row(
-            "SELECT count(*) FROM posts WHERE preset=?",
-            [&cfg.posts.default_preset],
-            |r| r.get(0),
+        let mut pool_counts = [0_usize; 4];
+        let mut selected_posts = 0;
+        let mut counts = db.prepare(
+            "SELECT p.preset,json_extract(v.data,'$.pool'),count(*) FROM posts p
+            JOIN post_versions v ON v.id=(SELECT max(id) FROM post_versions WHERE post=p.id)
+            WHERE p.preset!='__direct' GROUP BY 1,2",
         )?;
+        let mut records = counts.query([])?;
+        while let Some(row) = records.next()? {
+            let pool: Option<String> = row.get(1)?;
+            let n: usize = row.get(2)?;
+            if let Some(name) = pool {
+                if let Some(index) = ["A", "B", "C", "D"].iter().position(|label| *label == name) {
+                    pool_counts[index] += n;
+                }
+            } else if row.get::<_, String>(0)? == cfg.posts.default_preset {
+                selected_posts += n;
+            }
+        }
         let rotating = cfg.posts.daily_ab && cfg.posts.message.is_none();
-        let missing_pool = rotating
-            && count(
-                "SELECT count(DISTINCT json_extract(v.data,'$.pool')) FROM posts p JOIN post_versions v ON v.id=(SELECT MAX(id) FROM post_versions WHERE post=p.id) WHERE json_extract(v.data,'$.pool') IN ('A','B')",
-            )? < 2;
+        let missing_pool =
+            rotating && !(0..4).any(|i| cfg.posts.enabled_pools[i] && pool_counts[i] > 0);
         let presets = count("SELECT count(*) FROM presets WHERE id!='__direct'")?;
         let saved = count(
             "SELECT count(*) FROM captures WHERE status IN ('verified_manual','verified_desktop')",
@@ -139,7 +152,7 @@ impl Dashboard {
         } else if available == 0 {
             Some((1, "Các nhóm đang bật đã có kết quả trong vòng"))
         } else if missing_pool {
-            Some((2, "Lưu ít nhất một mẫu ở mỗi hệ A và B"))
+            Some((2, "Bật một hệ có mẫu hoặc thêm tin nhắn"))
         } else if !rotating
             && cfg
                 .posts
@@ -265,6 +278,7 @@ impl Dashboard {
             running,
             paused,
             available,
+            pool_counts,
             queued: upcoming.len() as i64,
             last: last
                 .map(|(id, state, _)| format!("Lượt {id} · {}", super::local_state(&state)))
@@ -296,51 +310,29 @@ impl App {
             )
             .show(ctx, |ui| {
                 let modules = [0, 1, 2, 6, 7, 4];
-                ui.horizontal_wrapped(|ui| {
-                    for id in modules {
-                        let title = MODULES[id].1;
-                        let label = if matches!(id, 0 | 1) {
-                            format!("{title}  {}", self.metrics.cards[id].count)
-                        } else {
-                            title.to_string()
-                        };
-                        if ui
-                            .selectable_label(self.inspector && self.node == Some(id), label)
-                            .clicked()
-                        {
-                            if self.inspector && self.node == Some(id) {
-                                self.inspector = false;
-                            } else {
-                                self.select(id);
-                            }
-                        }
-                    }
-                });
-                ui.collapsing("Thống kê", |ui| {
-                    bento::row(ui, &modules, |ui, id| {
-                        if id == 4 {
-                            if bento::schedule(
-                                ui,
-                                &self.metrics.next,
-                                if self.cfg.schedule.enabled {
-                                    "Đã bật"
-                                } else {
-                                    "Đã tắt"
-                                },
-                                self.inspector && self.node == Some(id),
-                            ) {
-                                self.select(id);
-                            }
-                        } else if bento::metric_card(
+                bento::row(ui, &modules, |ui, id| {
+                    if id == 4 {
+                        if bento::schedule(
                             ui,
-                            id,
-                            &self.metrics.cards[id],
+                            &self.metrics.next,
+                            if self.cfg.schedule.enabled {
+                                "Đã bật"
+                            } else {
+                                "Đã tắt"
+                            },
                             self.inspector && self.node == Some(id),
-                            76.,
                         ) {
                             self.select(id);
                         }
-                    });
+                    } else if bento::metric_card(
+                        ui,
+                        id,
+                        &self.metrics.cards[id],
+                        self.inspector && self.node == Some(id),
+                        76.,
+                    ) {
+                        self.select(id);
+                    }
                 });
             });
         if self.inspector
@@ -369,14 +361,10 @@ impl App {
                 )
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("Thiết lập mô-đun")
-                                .size(11.)
-                                .color(bento::MUTED),
-                        );
+                        ui.label(RichText::new("Chi tiết").size(11.).color(bento::MUTED));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
-                                .small_button("‹")
+                                .small_button("Đóng")
                                 .on_hover_text("Thu gọn Inspector")
                                 .clicked()
                             {
@@ -772,37 +760,72 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Mẫu");
                 self.message_picker(ui);
-                if self.cfg.posts.message.is_some() {
-                    Self::pool_picker(ui, &mut self.quick_pool);
-                } else if self.cfg.posts.daily_ab {
-                    ui.label("2 A · 3 B / 5 tài khoản");
-                }
-
-                if let Some(content) = self
-                    .cfg
-                    .posts
-                    .message
-                    .as_ref()
-                    .filter(|text| !text.trim().is_empty())
-                    && ui.small_button("Lưu làm mẫu").clicked()
+                if ui
+                    .selectable_label(
+                        self.cfg.posts.daily_ab && self.cfg.posts.message.is_none(),
+                        "Xoay hệ mỗi ngày",
+                    )
+                    .clicked()
                 {
-                    let post = core::PostData {
-                        pool: self.quick_pool,
-                        content: content.clone(),
-                        formatting: true,
-                        preset: "plain".into(),
-                        ..Default::default()
-                    };
-                    let result = core::render("{{content}}", &post)
-                        .and_then(|_| db::save_post(&mut self.db, None, &post));
-                    self.outcome(result, "Đã lưu mẫu tin nhắn");
+                    self.cfg.posts.daily_ab = true;
+                    self.cfg.posts.message = None;
+                    self.review = None;
+                    self.refreshed = None;
                 }
             });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Bật hệ");
+                if ui.small_button("Chia tài khoản").clicked() {
+                    self.select(3);
+                }
+                for pool in core::MessagePool::ALL {
+                    let index = pool as usize;
+                    let n = self.metrics.pool_counts[index];
+                    if n == 0 {
+                        ui.add_enabled(
+                            false,
+                            egui::Checkbox::new(
+                                &mut false,
+                                format!("{} · Tắt · chưa có mẫu", pool.label()),
+                            ),
+                        );
+                        continue;
+                    }
+                    let label = format!("{} · {n} mẫu", pool.label());
+                    if ui
+                        .checkbox(&mut self.cfg.posts.enabled_pools[index], label)
+                        .changed()
+                    {
+                        self.review = None;
+                        self.refreshed = None;
+                    }
+                }
+            });
+            if self.cfg.posts.daily_ab && self.cfg.posts.message.is_none() {
+                ui.label("Tự chọn mẫu trong các hệ đã bật. Nhập bên dưới để gửi riêng lượt này.");
+            }
             let mut draft = self.cfg.posts.message.clone().unwrap_or_default();
             if self.composer.show(ui, &mut draft, 8) {
                 self.cfg.posts.message = Some(draft);
                 self.review = None;
                 self.refreshed = None;
+            }
+            if let Some(content) = self
+                .cfg
+                .posts
+                .message
+                .as_ref()
+                .filter(|text| !text.trim().is_empty())
+            {
+                let post = core::PostData {
+                    content: content.clone(),
+                    formatting: true,
+                    preset: "plain".into(),
+                    ..Default::default()
+                };
+                if let Some(pool) = Self::add_buttons(ui, true) {
+                    self.save_to_pool(post, None, pool);
+                }
             }
             ui.horizontal_wrapped(|ui| {
                 let slot = if ui.available_width() >= 455. && !self.metrics.running {
