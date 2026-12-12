@@ -245,18 +245,21 @@ pub fn path(ui: &mut egui::Ui, text: &mut String, hint: &str) -> bool {
     .inner
 }
 
-pub fn message(ui: &mut egui::Ui, mut markup: &str) {
+pub fn message(ui: &mut egui::Ui, markup: &str) {
+    ui.label(message_layout(markup));
+}
+pub fn message_layout(mut markup: &str) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
-    let mut active = "";
+    let mut active = Vec::new();
     while !markup.is_empty() {
         if let Some(rest) = markup.strip_prefix('<')
             && let Some((tag, tail)) = rest.split_once('>')
         {
-            active = if tag.starts_with('/') {
-                ""
+            if tag.starts_with('/') {
+                active.pop();
             } else {
-                tag.split_ascii_whitespace().next().unwrap_or_default()
-            };
+                active.push(tag.split_ascii_whitespace().next().unwrap_or_default());
+            }
             markup = tail;
             continue;
         }
@@ -267,7 +270,7 @@ pub fn message(ui: &mut egui::Ui, mut markup: &str) {
             .replace("&gt;", ">")
             .replace("&quot;", "\"")
             .replace("&amp;", "&");
-        let underline = if matches!(active, "a" | "u") {
+        let underline = if active.contains(&"a") || active.contains(&"u") {
             egui::Stroke::new(1., Color32::LIGHT_GRAY)
         } else {
             egui::Stroke::NONE
@@ -276,15 +279,15 @@ pub fn message(ui: &mut egui::Ui, mut markup: &str) {
             &text,
             0.,
             egui::TextFormat {
-                font_id: egui::FontId::proportional(if active == "b" { 15. } else { 14. }),
-                italics: active == "i",
+                font_id: egui::FontId::proportional(if active.contains(&"b") { 15. } else { 14. }),
+                italics: active.contains(&"i"),
                 underline,
-                strikethrough: if active == "s" {
+                strikethrough: if active.contains(&"s") {
                     egui::Stroke::new(1., Color32::LIGHT_GRAY)
                 } else {
                     egui::Stroke::NONE
                 },
-                color: if active == "a" {
+                color: if active.contains(&"a") {
                     super::bento::ACCENT
                 } else {
                     Color32::WHITE
@@ -294,5 +297,5 @@ pub fn message(ui: &mut egui::Ui, mut markup: &str) {
         );
         markup = if end == 0 { &tail[1..] } else { tail };
     }
-    ui.label(job);
+    job
 }

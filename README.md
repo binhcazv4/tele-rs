@@ -1,5 +1,11 @@
 # BG_PR3A
 
+## Soạn tin và gắn liên kết
+
+Bôi đen chữ hoặc emoji, chọn **Gắn link**, nhập URL HTTPS rồi bấm **Áp dụng**. Đặt con trỏ trong liên kết để sửa hoặc gỡ. Các đoạn trùng chữ có thể trỏ tới những địa chỉ khác nhau.
+
+Dán Markdown như `**[Tham gia](https://t.me/example1) và [Tham gia](https://t.me/example2)**`. Nếu clipboard chỉ chứa chữ thường, dùng chức năng sao chép dạng Markdown để giữ URL. Mở **Nhóm** để nhập danh sách, **Thống kê** để xem các thẻ tổng quan.
+
 ## Gửi tin nhắn
 
 Nhập nội dung ngay trên màn hình chính hoặc chọn mẫu có sẵn, chỉnh số nhóm nếu cần rồi bấm **Gửi**. Có thể lưu nội dung bằng **Lưu làm mẫu**. Tin nhập trực tiếp chỉ dùng cho lượt thủ công, không thay đổi lịch gửi.

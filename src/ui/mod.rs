@@ -1,5 +1,6 @@
 mod bento;
 mod components;
+mod composer;
 mod dashboard;
 mod lists;
 mod service;
@@ -79,7 +80,8 @@ struct App {
     palette: Option<String>,
     diagnostics: Option<String>,
     post_search: String,
-    post_selection: Option<std::ops::Range<usize>>,
+    composer: composer::Editor,
+    template_editor: composer::Editor,
     draft_snapshot: String,
     variable_key: String,
     capture_filter: String,
@@ -299,7 +301,7 @@ impl App {
             cfg,
             last_config_change: None,
             node: Some(saved_ui.module.min(MODULES.len() - 1)),
-            inspector: saved_ui.inspector,
+            inspector: false,
             logs: false,
             note: String::new(),
             input: String::new(),
@@ -315,7 +317,8 @@ impl App {
             delete: false,
             post_id: None,
             draft_snapshot: serde_json::to_string(&draft).unwrap_or_default(),
-            post_selection: None,
+            composer: Default::default(),
+            template_editor: Default::default(),
             variable_key: String::new(),
             post: draft,
             variables: "{}".into(),
@@ -1067,6 +1070,29 @@ impl App {
     }
 
     fn groups(&mut self, ui: &mut egui::Ui) {
+        ui.separator();
+        ui.horizontal(|ui| {
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.input)
+                    .id(egui::Id::new("group-input"))
+                    .desired_width((ui.available_width() - 253.).max(180.))
+                    .hint_text("Dán liên kết nhóm Telegram"),
+            );
+            if ui.button("Dán").clicked()
+                && let Some(text) = self.paste()
+            {
+                self.input = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            }
+            let add = ui.add_enabled(!self.input.trim().is_empty(), egui::Button::new("+ Thêm"));
+            if (add.clicked()
+                || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
+                && !self.input.trim().is_empty()
+            {
+                self.select(1);
+                let input = std::mem::take(&mut self.input);
+                self.task(Task::ImportGroups(input));
+            }
+        });
         ui.horizontal_wrapped(|ui| {
             if ui.button("Dán danh sách").clicked()
                 && let Some(text) = self.paste()
@@ -1251,101 +1277,63 @@ impl App {
                     ui.selectable_value(&mut self.post.preset, id.clone(), title);
                 }
             });
-        let mut format = None;
-        ui.horizontal_wrapped(|ui| {
-            for (label, open, close) in [
-                ("Đậm", "**", "**"),
-                ("Nghiêng", "*", "*"),
-                ("Gạch dưới", "__", "__"),
-                ("Gạch ngang", "~~", "~~"),
-                ("Liên kết", "[", "](https://example.com)"),
-            ] {
-                if ui.small_button(label).clicked() {
-                    format = Some((open, close));
-                }
-            }
-        });
-        let response = egui::TextEdit::multiline(&mut self.post.content)
-            .desired_width(f32::INFINITY)
-            .desired_rows(6)
-            .hint_text("Nội dung tin nhắn")
-            .show(ui);
-        if let Some(range) = response.cursor_range {
-            self.post_selection = Some(range.as_sorted_char_range());
-        }
-        if let Some((open, close)) = format {
-            let text = &mut self.post.content;
-            let range = self.post_selection.clone().unwrap_or_else(|| {
-                let n = text.chars().count();
-                n..n
-            });
-            let start = text
-                .char_indices()
-                .nth(range.start)
-                .map_or(text.len(), |(i, _)| i);
-            let end = text
-                .char_indices()
-                .nth(range.end)
-                .map_or(text.len(), |(i, _)| i);
-            let formatted = format!("{open}{}{close}", &text[start..end]);
-            text.replace_range(start..end, &formatted);
+        if self.template_editor.show(ui, &mut self.post.content, 6) {
             self.post.formatting = true;
         }
-
-        components::heading(ui, "Biến");
-        let mut change = None;
-        for (key, value) in &mut self.post.variables {
-            ui.push_id(key, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(format!("{{{{{key}}}}}"));
-                    if ui.small_button("Xóa").clicked() {
-                        change = Some(key.clone());
+        ui.collapsing("Biến", |ui| {
+            let mut change = None;
+            for (key, value) in &mut self.post.variables {
+                ui.push_id(key, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{{{{{key}}}}}"));
+                        if ui.small_button("Xóa").clicked() {
+                            change = Some(key.clone());
+                        }
+                    });
+                    match value {
+                        core::Variable::Text(text) => {
+                            components::input(ui, text, "Giá trị");
+                        }
+                        core::Variable::Link { label, url } => {
+                            components::input(ui, label, "Chữ hiển thị");
+                            components::input(ui, url, "https://…");
+                        }
                     }
                 });
-                match value {
-                    core::Variable::Text(text) => {
-                        components::input(ui, text, "Giá trị");
-                    }
-                    core::Variable::Link { label, url } => {
-                        components::input(ui, label, "Chữ hiển thị");
-                        components::input(ui, url, "https://…");
-                    }
+            }
+            if let Some(key) = change {
+                self.post.variables.remove(&key);
+            }
+            components::input(ui, &mut self.variable_key, "Tên biến");
+            ui.horizontal(|ui| {
+                let key = self.variable_key.trim().to_owned();
+                let enabled = !key.is_empty()
+                    && key.chars().all(|c| c.is_alphanumeric() || c == '_')
+                    && !self.post.variables.contains_key(&key);
+                if ui
+                    .add_enabled(enabled, egui::Button::new("Thêm văn bản"))
+                    .clicked()
+                {
+                    self.post
+                        .variables
+                        .insert(key.clone(), core::Variable::Text(String::new()));
+                    self.variable_key.clear();
+                }
+                if ui
+                    .add_enabled(enabled, egui::Button::new("Thêm liên kết"))
+                    .clicked()
+                {
+                    self.post.variables.insert(
+                        key,
+                        core::Variable::Link {
+                            label: String::new(),
+                            url: String::new(),
+                        },
+                    );
+                    self.variable_key.clear();
                 }
             });
-        }
-        if let Some(key) = change {
-            self.post.variables.remove(&key);
-        }
-        components::input(ui, &mut self.variable_key, "Tên biến");
-        ui.horizontal(|ui| {
-            let key = self.variable_key.trim().to_owned();
-            let enabled = !key.is_empty()
-                && key.chars().all(|c| c.is_alphanumeric() || c == '_')
-                && !self.post.variables.contains_key(&key);
-            if ui
-                .add_enabled(enabled, egui::Button::new("Thêm văn bản"))
-                .clicked()
-            {
-                self.post
-                    .variables
-                    .insert(key.clone(), core::Variable::Text(String::new()));
-                self.variable_key.clear();
-            }
-            if ui
-                .add_enabled(enabled, egui::Button::new("Thêm liên kết"))
-                .clicked()
-            {
-                self.post.variables.insert(
-                    key,
-                    core::Variable::Link {
-                        label: String::new(),
-                        url: String::new(),
-                    },
-                );
-                self.variable_key.clear();
-            }
         });
-
         components::heading(ui, "Media");
         if !ui.ctx().input(|i| i.raw.dropped_files.is_empty()) {
             let files = ui.ctx().input(|i| {
@@ -1523,10 +1511,7 @@ impl App {
                     self.refreshed = None;
                 }
                 for (id, post, _) in db::posts(&self.db).unwrap_or_default().into_iter().rev() {
-                    if post.preset == "plain"
-                        && post.media.is_empty()
-                        && !post.formatting
-                        && post.variables.is_empty()
+                    if post.preset == "plain" && post.media.is_empty() && post.variables.is_empty()
                     {
                         let label = post.content.chars().take(60).collect::<String>();
                         if ui
@@ -1720,7 +1705,7 @@ impl App {
                         "{} · {} · {}",
                         entry.peer, entry.preset, entry.scope
                     ));
-                    ui.label(&entry.rendered.text);
+                    components::message(ui, &entry.rendered.html);
                     for (label, url) in &entry.rendered.links {
                         ui.hyperlink_to(label, url);
                     }
@@ -2120,7 +2105,7 @@ impl App {
             ..Default::default()
         };
         self.variables = "{}".into();
-        self.post_selection = None;
+        self.template_editor = Default::default();
     }
     fn node_action(&mut self, ctx: &egui::Context, index: usize) {
         self.node = Some(index);
@@ -2507,38 +2492,7 @@ impl App {
                         if ui.button("Ctrl + K").clicked() {
                             self.toggle_palette(ctx);
                         }
-                        if !self.inspector && ui.button("Inspector").clicked() {
-                            self.inspector = true;
-                        }
                     });
-                });
-                ui.separator();
-                ui.horizontal(|ui| {
-                    let response = ui.add(
-                        egui::TextEdit::singleline(&mut self.input)
-                            .id(egui::Id::new("group-input"))
-                            .desired_width((ui.available_width() - 253.).max(180.))
-                            .hint_text("Dán liên kết nhóm Telegram"),
-                    );
-                    if ui.button("Dán").clicked()
-                        && let Some(text) = self.paste()
-                    {
-                        self.input = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                    }
-                    let add =
-                        ui.add_enabled(!self.input.trim().is_empty(), egui::Button::new("+ Thêm"));
-                    if (add.clicked()
-                        || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
-                        && !self.input.trim().is_empty()
-                    {
-                        self.select(1);
-                        let input = std::mem::take(&mut self.input);
-                        self.task(Task::ImportGroups(input));
-                    }
-                    if ui.button("Tham gia nhóm").clicked() {
-                        self.select(1);
-                        self.join_groups();
-                    }
                 });
             });
     }

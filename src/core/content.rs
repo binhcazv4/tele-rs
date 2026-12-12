@@ -34,7 +34,7 @@ fn escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn https_url(url: &str) -> Option<url::Url> {
+pub(crate) fn https_url(url: &str) -> Option<url::Url> {
     let parsed = url::Url::parse(url).ok()?;
     (matches!(parsed.scheme(), "http" | "https")
         && parsed.host().is_some()
@@ -43,40 +43,88 @@ fn https_url(url: &str) -> Option<url::Url> {
     .then_some(parsed)
 }
 
-fn format_content(mut input: &str, out: &mut Rendered) -> Result<()> {
-    const MARKERS: [(&str, &str); 4] = [("**", "b"), ("__", "u"), ("~~", "s"), ("*", "i")];
+pub(crate) fn walk_message(
+    mut input: &str,
+    stack: &mut Vec<&'static str>,
+    emit: &mut impl FnMut(&str, &[&'static str], Option<&str>),
+) {
+    const MARKERS: [&str; 4] = ["**", "__", "~~", "*"];
     while !input.is_empty() {
         if let Some(rest) = input.strip_prefix('[')
             && let Some((label, tail)) = rest.split_once("](")
+            && !label.is_empty()
             && !label.contains(['\n', '[', ']'])
             && let Some((url, rest)) = tail.split_once(')')
+            && https_url(url).is_some()
         {
-            let url = https_url(url).ok_or("Liên kết nội dung không hợp lệ")?;
-            out.text.push_str(label);
-            out.html.push_str(&format!(
-                "<a href=\"{}\">{}</a>",
-                escape(url.as_str()),
-                escape(label)
-            ));
-            out.links.push((label.into(), url.into()));
+            emit(label, stack, Some(url));
             input = rest;
-        } else if let Some((tag, value, rest)) = MARKERS.iter().find_map(|(marker, tag)| {
-            let (value, rest) = input.strip_prefix(marker)?.split_once(marker)?;
-            (!value.is_empty()).then_some((*tag, value, rest))
-        }) {
-            out.text.push_str(value);
-            out.html
-                .push_str(&format!("<{tag}>{}</{tag}>", escape(value)));
+        } else if stack.len() < 4
+            && let Some((marker, value, rest)) = MARKERS.iter().find_map(|&marker| {
+                let (value, rest) = input.strip_prefix(marker)?.split_once(marker)?;
+                (!value.is_empty()).then_some((marker, value, rest))
+            })
+        {
+            stack.push(marker);
+            walk_message(value, stack, emit);
+            stack.pop();
             input = rest;
         } else {
             let n = input.chars().next().unwrap().len_utf8();
-            let (literal, rest) = input.split_at(n);
-            out.text.push_str(literal);
-            out.html.push_str(&escape(literal));
-            input = rest;
+            let end = input[n..]
+                .find(['[', '*', '_', '~'])
+                .map_or(input.len(), |i| i + n);
+            emit(&input[..end], stack, None);
+            input = &input[end..];
         }
     }
-    Ok(())
+}
+
+fn format_content(input: &str, out: &mut Rendered) {
+    let tag = |marker: &&str| match *marker {
+        "**" => "b",
+        "__" => "u",
+        "~~" => "s",
+        _ => "i",
+    };
+    let mut active = Vec::new();
+    walk_message(input, &mut Vec::new(), &mut |text, markers, url| {
+        let shared = active
+            .iter()
+            .zip(markers)
+            .take_while(|(a, b)| a == b)
+            .count();
+        for marker in active[shared..].iter().rev() {
+            out.html.push_str(&format!("</{}>", tag(marker)));
+        }
+        for marker in &markers[shared..] {
+            out.html.push_str(&format!("<{}>", tag(marker)));
+        }
+        active.clear();
+        active.extend_from_slice(markers);
+        out.text.push_str(text);
+        if let Some(url) = url {
+            out.html
+                .push_str(&format!("<a href=\"{}\">{}</a>", escape(url), escape(text)));
+            out.links.push((text.into(), url.into()));
+        } else {
+            out.html.push_str(&escape(text));
+        }
+    });
+    for marker in active.iter().rev() {
+        out.html.push_str(&format!("</{}>", tag(marker)));
+    }
+}
+
+pub(crate) fn message_html(input: &str) -> String {
+    let mut out = Rendered {
+        text: String::new(),
+        html: String::new(),
+        links: vec![],
+        media: vec![],
+    };
+    format_content(input, &mut out);
+    out.html
 }
 
 pub fn render(template: &str, post: &PostData) -> Result<Rendered> {
@@ -106,7 +154,7 @@ pub fn render(template: &str, post: &PostData) -> Result<Rendered> {
             }
             variable => {
                 if variable.is_none() && key.trim() == "content" && post.formatting {
-                    format_content(&post.content, &mut out)?;
+                    format_content(&post.content, &mut out);
                     rest = remaining;
                     continue;
                 }

@@ -281,39 +281,27 @@ impl App {
             )
             .show(ctx, |ui| {
                 let modules = [0, 1, 2, 6, 7, 4];
-                if ctx.screen_rect().height() < 560. && ui.available_width() < 900. {
-                    ui.columns(modules.len(), |columns| {
-                        for (ui, id) in columns.iter_mut().zip(modules) {
-                            let title = MODULES[id].1;
-                            let count = self.metrics.cards[id].count;
-                            let label = if id == 4 {
-                                title.to_owned()
+                ui.horizontal_wrapped(|ui| {
+                    for id in modules {
+                        let title = MODULES[id].1;
+                        let label = if matches!(id, 0 | 1) {
+                            format!("{title}  {}", self.metrics.cards[id].count)
+                        } else {
+                            title.to_string()
+                        };
+                        if ui
+                            .selectable_label(self.inspector && self.node == Some(id), label)
+                            .clicked()
+                        {
+                            if self.inspector && self.node == Some(id) {
+                                self.inspector = false;
                             } else {
-                                format!("{title}\n{count:02}")
-                            };
-                            let color = bento::COLORS[id];
-                            let active = self.inspector && self.node == Some(id);
-                            if ui
-                                .add_sized(
-                                    [ui.available_width(), 48.],
-                                    egui::Button::new(RichText::new(label).size(12.).color(color))
-                                        .fill(if active {
-                                            color.gamma_multiply(0.17)
-                                        } else {
-                                            bento::CARD
-                                        })
-                                        .stroke(egui::Stroke::new(
-                                            if active { 3. } else { 2. },
-                                            color.gamma_multiply(if active { 1. } else { 0.55 }),
-                                        )),
-                                )
-                                .clicked()
-                            {
                                 self.select(id);
                             }
                         }
-                    });
-                } else {
+                    }
+                });
+                ui.collapsing("Thống kê", |ui| {
                     bento::row(ui, &modules, |ui, id| {
                         if id == 4 {
                             if bento::schedule(
@@ -338,7 +326,7 @@ impl App {
                             self.select(id);
                         }
                     });
-                }
+                });
             });
         if self.inspector
             && let Some(selected) = self.node
@@ -463,7 +451,12 @@ impl App {
                     .auto_shrink(false)
                     .show(ui, |ui| {
                         self.command_center(ui, pinned);
-                        self.work_area(ui);
+                        egui::CollapsingHeader::new(format!(
+                            "Danh sách nhóm · {} đang chờ",
+                            self.metrics.available
+                        ))
+                        .id_salt("queue-list")
+                        .show(ui, |ui| self.work_area(ui));
                     });
             });
     }
@@ -764,7 +757,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Mẫu");
                 self.message_picker(ui);
-                ui.label("Tự chọn tài khoản và nhóm chưa gửi");
+
                 if let Some(content) = self
                     .cfg
                     .posts
@@ -775,6 +768,7 @@ impl App {
                 {
                     let post = core::PostData {
                         content: content.clone(),
+                        formatting: true,
                         preset: "plain".into(),
                         ..Default::default()
                     };
@@ -784,15 +778,7 @@ impl App {
                 }
             });
             let mut draft = self.cfg.posts.message.clone().unwrap_or_default();
-            if ui
-                .add(
-                    egui::TextEdit::multiline(&mut draft)
-                        .desired_rows(2)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("Nhập tin nhắn trực tiếp hoặc chọn mẫu ở trên…"),
-                )
-                .changed()
-            {
+            if self.composer.show(ui, &mut draft, 8) {
                 self.cfg.posts.message = Some(draft);
                 self.review = None;
                 self.refreshed = None;
@@ -843,22 +829,13 @@ impl App {
                     self.api_open = true;
                 }
             }
-            ui.horizontal_wrapped(|ui| {
-                if !self.metrics.last.is_empty() {
-                    ui.label(
-                        RichText::new(&self.metrics.last)
-                            .small()
-                            .color(bento::MUTED),
-                    );
-                }
-                if self.metrics.available > self.metrics.queued {
-                    ui.label(
-                        RichText::new(format!("{} nhóm đang chờ", self.metrics.available))
-                            .small()
-                            .color(bento::MUTED),
-                    );
-                }
-            });
+            if !self.metrics.last.is_empty() {
+                ui.label(
+                    RichText::new(&self.metrics.last)
+                        .small()
+                        .color(bento::MUTED),
+                );
+            }
             let run = self.manual_run.or_else(|| {
                 self.db
                     .query_row("SELECT id FROM runs ORDER BY id DESC LIMIT 1", [], |row| {

@@ -140,6 +140,7 @@ fn preview_for(
         let post = PostData {
             content: content.clone(),
             preset: "__direct".into(),
+            formatting: true,
             ..Default::default()
         };
         let rendered = render("{{content}}", &post)?;
