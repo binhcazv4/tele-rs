@@ -2,6 +2,10 @@
 
 ## Kế hoạch bản tiếp theo
 
+- Đặt nút xóa dễ tìm ngay trong danh sách nhóm, tài khoản, mẫu tin nhắn và hệ. Thao tác gỡ tài khoản khỏi ứng dụng giữ lại tài khoản Telegram và lịch sử gửi.
+- Thêm nút kiểm tra danh sách nhóm qua Telegram và lọc theo kết quả. Hiện tên, ID nhóm và thời điểm xác minh khi có.
+- Phân biệt nhóm đã xác minh, liên kết sai hoặc hết hạn, liên kết trỏ đến đối tượng khác, nhóm không truy cập được và mục chưa xác minh. Lỗi mạng hoặc FloodWait giữ trạng thái chưa xác minh để kiểm tra lại.
+
 - Cho phép tạo thêm hệ mẫu tùy ý và lưu trọng số từng hệ. Giữ mẫu A/B hiện có với trọng số mặc định 2 và 3.
 - Tự phân bổ lại tài khoản gửi đang bật và đã đăng nhập khi thêm, bớt tài khoản hoặc thay đổi hệ. Ví dụ với trọng số A/B/C là 2/2/1, phân 10 tài khoản thành 4/4/2.
 - Xoay hệ công bằng theo ngày và xoay mẫu độc lập trong từng hệ. Khi phải làm tròn, luân phiên phần dư để tỷ lệ dài hạn bám sát trọng số.
