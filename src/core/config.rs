@@ -88,11 +88,11 @@ pub enum Mode {
     SamePost,
     DifferentPostPerGroup,
 }
-fn enabled_pools() -> [bool; 4] {
-    [true; 4]
+fn enabled_pools() -> Vec<bool> {
+    vec![true; 4]
 }
-fn pool_weights() -> [u8; 4] {
-    [2, 3, 1, 1]
+fn pool_weights() -> Vec<u8> {
+    vec![2, 3, 1, 1]
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -102,9 +102,11 @@ pub struct Posts {
     #[serde(default)]
     pub daily_ab: bool,
     #[serde(default = "enabled_pools")]
-    pub enabled_pools: [bool; 4],
+    pub enabled_pools: Vec<bool>,
     #[serde(default = "pool_weights")]
-    pub pool_weights: [u8; 4],
+    pub pool_weights: Vec<u8>,
+    #[serde(default)]
+    pub removed_pools: Vec<usize>,
     #[serde(skip)]
     pub message: Option<String>,
 }
@@ -277,6 +279,13 @@ impl Config {
             || self.schedule.times.len() > 48
             || self.capture.output_directory.trim().is_empty()
             || self.report.output_directory.trim().is_empty()
+            || self
+                .posts
+                .removed_pools
+                .iter()
+                .any(|&i| i >= self.posts.pool_weights.len())
+            || self.posts.pool_weights.len() < 4
+            || self.posts.pool_weights.len() != self.posts.enabled_pools.len()
             || self.posts.pool_weights.contains(&0)
             || self.posts.default_preset.trim().is_empty()
             || !matches!(
@@ -373,4 +382,13 @@ impl Default for Report {
 
 fn report_dir() -> String {
     "reports".into()
+}
+
+impl Posts {
+    pub fn pools(&self) -> Vec<super::MessagePool> {
+        (0..self.pool_weights.len())
+            .filter(|i| !self.removed_pools.contains(i))
+            .map(super::MessagePool::at)
+            .collect()
+    }
 }

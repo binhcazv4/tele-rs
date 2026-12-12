@@ -65,6 +65,7 @@ pub fn connect(root: &Path) -> Result<Connection> {
     if version < 7 {
         tx.execute_batch(include_str!("v7.sql"))?;
     }
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS group_checks(group_id INTEGER PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,status TEXT NOT NULL,checked INTEGER NOT NULL);")?;
     tx.commit()?;
     Ok(db)
 }
@@ -176,11 +177,7 @@ pub fn revoke(db: &Connection, group: i64) -> Result<()> {
     Ok(())
 }
 pub fn delete_group(db: &mut Connection, group: i64) -> Result<()> {
-    let tx = db.transaction_with_behavior(Immediate)?;
-    tx.execute("DELETE FROM group_permissions WHERE group_id=?", [group])?;
-    tx.execute("DELETE FROM groups WHERE id=?", [group])?;
-    tx.commit()?;
-    Ok(())
+    remove_rows(db, List::Groups, &[group])
 }
 pub fn save_post(db: &mut Connection, id: Option<i64>, post: &PostData) -> Result<i64> {
     if post.content.trim().is_empty()
@@ -391,4 +388,36 @@ impl List {
         tx.commit()?;
         Ok(())
     }
+}
+
+pub fn remove_rows(db: &mut Connection, list: List, ids: &[i64]) -> Result<()> {
+    let tx = db.transaction_with_behavior(Immediate)?;
+    for id in ids {
+        let (unlink, delete) = match list {
+            List::Groups => (
+                "DELETE FROM group_permissions WHERE group_id=?",
+                "DELETE FROM groups WHERE id=?",
+            ),
+            List::Accounts => (
+                "DELETE FROM group_permissions WHERE account=?",
+                "DELETE FROM accounts WHERE id=?",
+            ),
+        };
+        tx.execute(unlink, [id])?;
+        tx.execute(delete, [id])?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+pub fn archive_posts(db: &mut Connection, ids: &[i64]) -> Result<()> {
+    let tx = db.transaction_with_behavior(Immediate)?;
+    tx.execute(
+        "INSERT OR IGNORE INTO presets VALUES ('__direct','Nhập trực tiếp','{{content}}')",
+        [],
+    )?;
+    for id in ids {
+        tx.execute("UPDATE posts SET preset='__direct' WHERE id=?", [id])?;
+    }
+    tx.commit()?;
+    Ok(())
 }

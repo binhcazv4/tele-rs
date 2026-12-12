@@ -243,7 +243,10 @@ class Service:
         invite = tail.startswith("+")
         if invite:
             token = tail[1:]
-            response = await client(functions.messages.CheckChatInviteRequest(token))
+            try:
+                response = await client(functions.messages.CheckChatInviteRequest(token))
+            except (errors.InviteHashExpiredError, errors.InviteHashInvalidError) as exc:
+                raise WorkerError("bad_link") from exc
             if isinstance(response, types.ChatInviteAlready):
                 entity = response.chat
                 joined = True
@@ -252,7 +255,7 @@ class Service:
                 joined = False
             else:
                 if getattr(response, "broadcast", False):
-                    raise ValueError()
+                    raise WorkerError("not_group")
                 if not join:
                     return {"peer": None, "state": "unresolved"}
                 # An invite without a visible identity can only be authorized
@@ -265,10 +268,19 @@ class Service:
                     raise WorkerError("worker_error")
                 return {"peer": utils.get_peer_id(chats[0]), "title": chats[0].title, "state": "joined"}
         else:
-            entity = await client.get_entity(tail)
+            try:
+                try:
+                    entity = await client.get_entity(tail)
+                except ValueError:
+                    # Telethon can wrap UsernameNotOccupiedError as ValueError.
+                    # Only a definitive RPC error may disable a destination.
+                    await client(functions.contacts.ResolveUsernameRequest(tail))
+                    raise WorkerError("worker_error")
+            except (errors.UsernameInvalidError, errors.UsernameNotOccupiedError) as exc:
+                raise WorkerError("bad_link") from exc
             joined = False
         if not isinstance(entity, (types.Channel, types.Chat)) or getattr(entity, "broadcast", False):
-            raise ValueError()
+            raise WorkerError("not_group")
         peer = utils.get_peer_id(entity)
         if expected is not None and peer != expected:
             raise PermissionError()

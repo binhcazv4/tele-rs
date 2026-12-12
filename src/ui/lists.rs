@@ -31,6 +31,9 @@ impl App {
             && let Some(a) = order.iter().position(|&row| row == anchor)
             && let Some(b) = order.iter().position(|&row| row == id)
         {
+            if !modifiers.command {
+                self.marked(list).clear();
+            }
             self.marked(list)
                 .extend(order[a.min(b)..=a.max(b)].iter().copied());
             return;
@@ -41,6 +44,7 @@ impl App {
             }
         } else {
             self.marked(list).clear();
+            self.marked(list).insert(id);
         }
         self.selection_anchor = Some((list, id));
     }
@@ -201,12 +205,15 @@ impl App {
             },
             |ui| {
                 let selected: Vec<_> = marked.iter().copied().collect();
-                for (enabled, label) in [(true, "Bật tất cả"), (false, "Tắt tất cả")] {
-                    if ui.button(label).clicked()
-                        && let Ok(all) = list.order(&self.db)
+                if reorder {
+                    for (enabled, label) in [(true, "Bật tất cả"), (false, "Tắt tất cả")]
                     {
-                        self.set_enabled(list, &all, enabled);
-                        ui.close_menu();
+                        if ui.button(label).clicked()
+                            && let Ok(all) = list.order(&self.db)
+                        {
+                            self.set_enabled(list, &all, enabled);
+                            ui.close_menu();
+                        }
                     }
                 }
                 for (enabled, label) in [(true, "Bật mục đã chọn"), (false, "Tắt mục đã chọn")]

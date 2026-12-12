@@ -1,13 +1,12 @@
 # Nhật ký thay đổi BG_PR3A
 
-## Kế hoạch bản tiếp theo
+## 2.3.3 · Bản xem trước quản lý nhóm và hệ mẫu
 
 - Chọn nhóm ngay trong danh sách vòng gửi như trình quản lý tệp. Nhấp thường chỉ giữ dòng vừa nhấp, Ctrl + nhấp thêm hoặc bỏ từng dòng, Shift + nhấp chọn dải theo thứ tự hiển thị. Ctrl+A chọn tất cả dòng đang hiển thị, Esc bỏ chọn khi danh sách có tiêu điểm.
 - Dòng được chọn có nền xanh lam và dấu tích, giữ viền và chữ báo lỗi hoặc chờ. Hiện số nhóm đã chọn cùng nút Bật, Tắt, Xóa ngay trên danh sách. Chỉ áp dụng cho các dòng đang chọn và còn hiển thị.
 - Tinh gọn Tin nhắn thành bốn tab A/B/C/D. Mỗi tab chỉ hiện và lưu mẫu của hệ đó. Giữ bản nháp khi đổi tab.
 - Bôi đen chữ hoặc emoji thì hiện ngay ô nhập liên kết cho đúng đoạn đã chọn. Tự bỏ khoảng trắng và ngoặc ngoài khi dán (URL).
 - Bỏ mục Biến khỏi giao diện, giữ dữ liệu mẫu cũ.
-- Khi có yêu cầu triển khai, làm toàn bộ kế hoạch trong một đợt, chỉ kiểm thử trọng điểm và tránh build lặp.
 - Khi Telegram xác nhận liên kết sai hoặc trỏ tới người dùng hay bot, tự tắt nhóm, tô đỏ và lưu lý do. Giữ nguyên tài khoản, hệ và nội dung đã phân công, tự gửi bù ngay trong lượt sang nhóm đang bật tiếp theo chưa nhận trong vòng và chưa được phân cho vị trí khác.
 - Nếu nhóm thay thế cũng sai, tiếp tục đến khi đủ số nhóm hoặc hết đích hợp lệ. Ghi nhận từng lần thay thế để tránh gửi trùng sau khi khởi động lại. Lỗi mạng, FloodWait, chờ duyệt và kết quả gửi chưa rõ không kích hoạt tự tắt hay gửi bù.
 - Đặt nút **Xóa** ở mép phải từng dòng trong danh sách nhóm để thao tác ngay tại chỗ.

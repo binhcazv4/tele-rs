@@ -977,7 +977,7 @@ fn daily_ab_rotates_accounts_and_templates_without_consuming_preview() -> Result
             &PostData {
                 pool: Some(pool),
                 preset: "plain".into(),
-                content: pool.label().into(),
+                content: pool.label(),
                 ..Default::default()
             },
         )?;
@@ -993,14 +993,14 @@ fn daily_ab_rotates_accounts_and_templates_without_consuming_preview() -> Result
         }
     }
     assert_eq!(totals, [10, 15, 5, 5]);
-    cfg.posts.enabled_pools = [false, false, true, false];
+    cfg.posts.enabled_pools = vec![false, false, true, false];
     assert!(
         core::preview_daily(&db, &cfg, start)?
             .entries
             .iter()
             .all(|entry| entry.preset == "Hệ C")
     );
-    cfg.posts.enabled_pools = [false; 4];
+    cfg.posts.enabled_pools = vec![false; 4];
     assert!(core::preview_daily(&db, &cfg, start).is_err());
     cfg.posts.message = Some("Tin riêng".into());
     assert!(
@@ -1008,6 +1008,65 @@ fn daily_ab_rotates_accounts_and_templates_without_consuming_preview() -> Result
             .entries
             .iter()
             .all(|e| e.rendered.text == "Tin riêng")
+    );
+    Ok(())
+}
+
+#[test]
+fn batch_invalid_destinations_keep_assignment() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut cfg = Config::load(root.path())?;
+    cfg.telegram.api_id = 123;
+    cfg.telegram.api_hash = "0123456789abcdef0123456789abcdef".into();
+    cfg.capture.enabled = false;
+    cfg.campaign.groups_per_run = 1;
+    cfg.posts.daily_ab = true;
+    cfg.posts.enabled_pools = vec![false, false, false, false, true];
+    cfg.posts.pool_weights.push(1);
+    let mut db = fixture(root.path())?;
+    db.execute("DELETE FROM group_permissions", [])?;
+    db.execute("DELETE FROM groups", [])?;
+    core::membership::import(&mut db, "@fixture001\n@fixture002\n@fixture003")?;
+    db::save_post(
+        &mut db,
+        None,
+        &PostData {
+            pool: Some(core::MessagePool::at(4)),
+            preset: "plain".into(),
+            content: "hello".into(),
+            ..Default::default()
+        },
+    )?;
+    let run = core::workflow::prepare(&mut db, &cfg)?;
+    let original = db::plan(&db, run)?.0.entries.remove(0);
+    let mut tg = Mock::default();
+    for code in ["bad_link", "not_group"] {
+        tg.replies.push_back(Err(Rejection {
+            code: code.into(),
+            seconds: None,
+        }
+        .into()));
+    }
+    tg.replies
+        .push_back(Ok(json!({"state":"joined","peer":-1003})));
+    tg.replies.push_back(Ok(json!({"message":10,"messages":[10],"link":"https://t.me/fixture003/10","sent":"2026-12-10T10:20:30Z"})));
+    core::workflow::advance(root.path(), &mut db, &cfg, &mut tg, run, None)?;
+    let new = db::plan(&db, run)?.0.entries.remove(0);
+    assert_eq!(
+        (new.account, new.version, new.peer, new.preset.as_str()),
+        (original.account, original.version, -1003, "Hệ E")
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM groups WHERE enabled=0", [], |r| r
+            .get::<_, usize>(
+            0
+        ))?,
+        2
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM publish_results", [], |r| r
+            .get::<_, usize>(0))?,
+        1
     );
     Ok(())
 }

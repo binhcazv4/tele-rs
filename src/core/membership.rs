@@ -297,6 +297,9 @@ pub(crate) fn label(state: &str) -> &'static str {
         "already_joined" => "Đã là thành viên",
         "pending_approval" => "Đang chờ Telegram hoặc quản trị viên duyệt",
         "not_authorized" => "Nhóm hoặc tài khoản đã đổi trong lúc chạy",
+        "bad_link" => "Liên kết sai hoặc hết hạn",
+        "not_group" => "Đích là người dùng, bot hoặc kênh",
+        "verified" => "Đã xác minh",
         "invalid" => "Liên kết không hợp lệ hoặc trỏ tới người dùng/bot",
         "inaccessible" => "Không truy cập được nhóm hoặc liên kết đã hết hạn",
         "restricted" => "Telegram từ chối quyền của tài khoản",
@@ -428,6 +431,8 @@ fn rejected(
             }
             Some(("join_limit", _)) => "join_limit",
             Some(("pending", _)) => "pending_approval",
+            Some(("bad_link", _)) => "bad_link",
+            Some(("not_group", _)) => "not_group",
             Some(("invalid", _)) => "invalid",
             Some(("restricted", _)) => "restricted",
             Some(("inaccessible", _)) => "inaccessible",
@@ -448,4 +453,38 @@ pub fn details(db: &Connection, group: i64) -> Result<Vec<(String, String, i64)>
     Ok(db.prepare("SELECT a.title,m.state,m.checked FROM group_memberships m JOIN accounts a ON a.id=m.account
         WHERE m.group_id=? ORDER BY a.sort_order IS NULL,a.sort_order,a.id")?
         .query_map([group],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(super) fn record_check(db: &Connection, id: i64, state: &str) -> Result<()> {
+    db.execute(
+        "INSERT OR REPLACE INTO group_checks VALUES(?,?,unixepoch())",
+        params![id, state],
+    )?;
+    Ok(())
+}
+pub fn verify_groups(db: &mut Connection, worker: &mut dyn Telegram, ids: &[i64]) -> Result<()> {
+    let account = super::publishers(db)?
+        .into_iter()
+        .next()
+        .ok_or("Cần tài khoản đang bật đã đăng nhập")?;
+    let ids: HashSet<_> = ids.iter().copied().collect();
+    for g in crate::database::groups(db)?
+        .into_iter()
+        .filter(|g| ids.contains(&g.id))
+    {
+        if super::blocked(db)? {
+            return Err("Telegram yêu cầu chờ".into());
+        }
+        let mut id = g.id;
+        let status=match worker.call(json!({"op":"membership_check","source":account.source,"account":account.id,"link":g.input,"peer":g.peer})){
+ Ok(value) if value["peer"].as_i64().is_some_and(|p|p<0)=>match resolve(db,id,&value){Ok(target)=>{id=target;"verified"},Err(_)=>"conflict"},
+ Ok(_)=>"unresolved",
+ Err(err)=>rejected(db,None,err.as_ref())?
+ };
+        record_check(db, id, status)?;
+        if matches!(status, "rate_limited" | "transient" | "join_limit") {
+            return Err(label(status).into());
+        }
+    }
+    Ok(())
 }

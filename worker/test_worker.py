@@ -73,8 +73,9 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         from telethon import types
         client = AsyncMock()
         client.get_entity = AsyncMock(return_value=types.User(id=8, bot=True))
-        with self.assertRaises(ValueError):
+        with self.assertRaises(worker.WorkerError) as caught:
             await self.service.membership(client, "https://t.me/fixture_bot", None, True)
+        self.assertEqual(caught.exception.code, "not_group")
         client.assert_not_awaited()
 
     async def test_report_requires_expected_identity(self):

@@ -84,7 +84,8 @@ struct App {
     composer: composer::Editor,
     template_editor: composer::Editor,
     draft_snapshot: String,
-    variable_key: String,
+    message_tab: Option<core::MessagePool>,
+    tab_drafts: std::collections::HashMap<Option<usize>, (Option<i64>, PostData)>,
     capture_filter: String,
     level_filter: usize,
     root: PathBuf,
@@ -98,6 +99,7 @@ struct App {
     note: String,
     input: String,
     clipboard: Option<arboard::Clipboard>,
+    checking_groups: bool,
     membership_running: bool,
     membership_error: Option<String>,
     group_import_summary: Option<String>,
@@ -113,7 +115,6 @@ struct App {
     delete: bool,
     post_id: Option<i64>,
     post: PostData,
-    variables: String,
     import: String,
     preset_id: String,
     preset_title: String,
@@ -234,7 +235,7 @@ impl App {
         let picker_dir = fs::read_to_string(root.join("picker-dir"))
             .ok()
             .map(PathBuf::from);
-        let draft = fs::read(root.join("draft.json"))
+        let draft: PostData = fs::read(root.join("draft.json"))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
@@ -293,6 +294,7 @@ impl App {
             level_filter: 0,
             saved: toml::to_string(&cfg).unwrap_or_default(),
             profiles_dir: cfg.telegram.profiles_directory.clone(),
+            checking_groups: false,
             membership_running: false,
             membership_error: None,
             group_import_summary: None,
@@ -310,7 +312,7 @@ impl App {
             account: None,
             profiles: vec![],
             query: saved_ui.group_query.clone(),
-            filter: saved_ui.filter.min(5),
+            filter: saved_ui.filter.min(10),
             reverse: saved_ui.sort_by_name,
             group: None,
             group_notes: String::new(),
@@ -320,9 +322,9 @@ impl App {
             draft_snapshot: serde_json::to_string(&draft).unwrap_or_default(),
             composer: Default::default(),
             template_editor: Default::default(),
-            variable_key: String::new(),
+            message_tab: Some(draft.pool.unwrap_or(core::MessagePool::A)),
+            tab_drafts: Default::default(),
             post: draft,
-            variables: "{}".into(),
             import: String::new(),
             preset_id: String::new(),
             preset_title: String::new(),
@@ -1004,7 +1006,7 @@ impl App {
                             } else {
                                 format!("{} · @{}", account.title, account.username)
                             };
-                            let label_width = (ui.available_width() - 38.).max(40.);
+                            let label_width = (ui.available_width() - 88.).max(40.);
                             let hit = ui
                                 .allocate_ui(egui::vec2(label_width, 26.), |ui| {
                                     ui.vertical(|ui| {
@@ -1033,6 +1035,19 @@ impl App {
                             {
                                 self.select_row(ui, db::List::Accounts, &order, account.id);
                                 self.account = Some(account.id);
+                            }
+                            if ui.small_button("Xóa").clicked() {
+                                let result = db::remove_rows(
+                                    &mut self.db,
+                                    db::List::Accounts,
+                                    &[account.id],
+                                );
+                                if self.outcome(result, "Đã gỡ tài khoản").is_some() {
+                                    self.account = None;
+                                    self.accounts_marked.remove(&account.id);
+                                    self.refreshed = None;
+                                    self.review = None;
+                                }
                             }
                             if lists::toggle(ui, account.enabled).clicked() {
                                 self.set_enabled(
@@ -1207,58 +1222,144 @@ impl App {
         }
     }
     fn posts(&mut self, ui: &mut egui::Ui) {
-        components::heading(ui, "Tin nhắn đã lưu");
-        components::input(ui, &mut self.post_search, "Tìm nội dung");
-        let term = self.post_search.to_lowercase();
-        let posts = db::posts(&self.db)
-            .unwrap_or_default()
+        let posts = db::posts(&self.db).unwrap_or_default();
+        let mut selected = self.message_tab;
+        let pools = self.cfg.posts.pools();
+        if selected.is_some_and(|p| !pools.contains(&p)) {
+            selected = pools.first().copied();
+        }
+        ui.horizontal_wrapped(|ui| {
+            for pool in self.cfg.posts.pools() {
+                let n = posts
+                    .iter()
+                    .filter(|(_, p, _)| p.pool == Some(pool))
+                    .count();
+                ui.selectable_value(&mut selected, Some(pool), format!("{}  {n}", pool.label()));
+            }
+            if ui.small_button("+ Hệ").clicked() {
+                let cfg = &mut self.cfg.posts;
+                let i = if let Some(i) = cfg.removed_pools.pop() {
+                    cfg.enabled_pools[i] = true;
+                    i
+                } else {
+                    cfg.enabled_pools.push(true);
+                    cfg.pool_weights.push(1);
+                    cfg.pool_weights.len() - 1
+                };
+                selected = Some(core::MessagePool::at(i));
+                self.refreshed = None;
+            }
+            if self.message_tab.is_none() || posts.iter().any(|(_, p, _)| p.pool.is_none()) {
+                ui.selectable_value(&mut selected, None, "Chưa phân hệ");
+            }
+        });
+        if self.message_tab != selected {
+            self.tab_drafts.insert(
+                self.message_tab.map(|p| p.index()),
+                (self.post_id, std::mem::take(&mut self.post)),
+            );
+            (self.post_id, self.post) = self
+                .tab_drafts
+                .remove(&selected.map(|p| p.index()))
+                .unwrap_or_default();
+            self.message_tab = selected;
+            self.post_search.clear();
+            self.template_editor = Default::default();
+        }
+        let tab = self.message_tab;
+        let mut posts = posts
             .into_iter()
-            .filter(|(_, p, _)| {
-                p.content.to_lowercase().contains(&term) || p.title.to_lowercase().contains(&term)
-            })
+            .filter(|(_, post, _)| post.pool == tab)
             .collect::<Vec<_>>();
-        egui::ScrollArea::vertical()
-            .id_salt("posts-list")
-            .max_height(128.)
-            .show_rows(ui, 28., posts.len(), |ui, range| {
-                for (id, post, _) in &posts[range] {
+        if let Some(pool) = tab {
+            ui.horizontal_wrapped(|ui| {
+                let i = pool.index();
+                ui.label("Trọng số");
+                ui.add(egui::DragValue::new(&mut self.cfg.posts.pool_weights[i]).range(1..=255));
+                ui.menu_button("Xóa hệ", |ui| {
                     if ui
-                        .selectable_label(
-                            self.post_id == Some(*id),
-                            format!(
-                                "{}  {}",
-                                post.pool.map_or("—", core::MessagePool::label),
-                                post.content.chars().take(64).collect::<String>()
-                            ),
-                        )
+                        .button(format!("Xóa {} và {} mẫu", pool.label(), posts.len()))
                         .clicked()
                     {
-                        self.post_id = Some(*id);
-                        self.post = post.clone();
-                        self.post.formatting |=
-                            self.post.content.contains("](") || self.post.content.contains("**");
-                        let normalized = paste::normalize(&self.post.content);
-                        if normalized != self.post.content {
-                            self.post.content = normalized;
-                            self.post.formatting = true;
+                        let ids: Vec<_> = posts.iter().map(|p| p.0).collect();
+                        let result = db::archive_posts(&mut self.db, &ids);
+                        if self.outcome(result, "Đã xóa hệ").is_some() {
+                            self.cfg.posts.removed_pools.push(i);
+                            self.cfg.posts.enabled_pools[i] = false;
+                            self.new_post();
+                            self.refreshed = None;
+                            self.review = None;
                         }
-                        self.variables =
-                            serde_json::to_string_pretty(&post.variables).unwrap_or_default();
+                        ui.close_menu();
                     }
-                }
+                });
             });
+        }
+        if posts.len() > 4 || !self.post_search.is_empty() {
+            components::input(ui, &mut self.post_search, "Tìm trong hệ này…");
+            let term = self.post_search.to_lowercase();
+            posts.retain(|(_, p, _)| {
+                p.content.to_lowercase().contains(&term) || p.title.to_lowercase().contains(&term)
+            });
+        }
+        if !posts.is_empty() {
+            egui::ScrollArea::vertical()
+                .id_salt(("saved-messages", tab.map(|p| p.index())))
+                .max_height(116.)
+                .show_rows(ui, 26., posts.len(), |ui, range| {
+                    for (id, post, _) in &posts[range] {
+                        ui.horizontal(|ui| {
+                            if ui.small_button("Xóa").clicked() {
+                                let result = db::archive_posts(&mut self.db, &[*id]);
+                                if self.outcome(result, "Đã xóa mẫu").is_some() {
+                                    if self.post_id == Some(*id) {
+                                        self.new_post();
+                                    }
+                                    self.refreshed = None;
+                                    self.review = None;
+                                }
+                            }
+                            let text = composer::summary(&post.content);
+                            let label = if text.is_empty() {
+                                "Tin nhắn có tệp đính kèm"
+                            } else {
+                                &text
+                            };
+                            if ui
+                                .add_sized(
+                                    [ui.available_width(), 24.],
+                                    egui::Label::new(egui::RichText::new(label).color(
+                                        if self.post_id == Some(*id) {
+                                            bento::ACCENT
+                                        } else {
+                                            ui.visuals().text_color()
+                                        },
+                                    ))
+                                    .truncate()
+                                    .sense(egui::Sense::click()),
+                                )
+                                .clicked()
+                            {
+                                self.post_id = Some(*id);
+                                self.post = post.clone();
+                                self.post.content = paste::normalize(&post.content);
+                                self.post.formatting |= self.post.content != post.content
+                                    || self.post.content.contains("](")
+                                    || self.post.content.contains("**");
+                                self.template_editor = Default::default();
+                            }
+                        });
+                    }
+                });
+        }
         ui.horizontal(|ui| {
-            if ui.button("Tin mới").clicked() {
+            if ui.button("+ Tin mới").clicked() {
                 self.new_post();
             }
-            if ui
-                .add_enabled(!self.post.content.is_empty(), egui::Button::new("Nhân bản"))
-                .clicked()
-            {
+            if self.post_id.is_some() && ui.button("Nhân bản").clicked() {
                 self.post_id = None;
             }
         });
-        components::heading(ui, "Soạn tin nhắn");
         if self.post.preset.is_empty() {
             self.post.preset = "plain".into();
         }
@@ -1276,77 +1377,14 @@ impl App {
                 .collect::<rusqlite::Result<Vec<_>>>()
             })
             .unwrap_or_default();
-        egui::ComboBox::from_id_salt("post-preset")
-            .width(ui.available_width())
-            .selected_text(
-                presets
-                    .iter()
-                    .find(|(id, _, _)| id == &self.post.preset)
-                    .map_or(&self.post.preset, |(_, title, _)| title),
-            )
-            .show_ui(ui, |ui| {
-                for (id, title, _) in &presets {
-                    ui.selectable_value(&mut self.post.preset, id.clone(), title);
-                }
-            });
-        if self.template_editor.show(ui, &mut self.post.content, 6) {
+        let edited = ui
+            .push_id(("message", tab.map(|p| p.index()), self.post_id), |ui| {
+                self.template_editor.show(ui, &mut self.post.content, 6)
+            })
+            .inner;
+        if edited {
             self.post.formatting = true;
         }
-        ui.collapsing("Biến", |ui| {
-            let mut change = None;
-            for (key, value) in &mut self.post.variables {
-                ui.push_id(key, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(format!("{{{{{key}}}}}"));
-                        if ui.small_button("Xóa").clicked() {
-                            change = Some(key.clone());
-                        }
-                    });
-                    match value {
-                        core::Variable::Text(text) => {
-                            components::input(ui, text, "Giá trị");
-                        }
-                        core::Variable::Link { label, url } => {
-                            components::input(ui, label, "Chữ hiển thị");
-                            components::input(ui, url, "https://…");
-                        }
-                    }
-                });
-            }
-            if let Some(key) = change {
-                self.post.variables.remove(&key);
-            }
-            components::input(ui, &mut self.variable_key, "Tên biến");
-            ui.horizontal(|ui| {
-                let key = self.variable_key.trim().to_owned();
-                let enabled = !key.is_empty()
-                    && key.chars().all(|c| c.is_alphanumeric() || c == '_')
-                    && !self.post.variables.contains_key(&key);
-                if ui
-                    .add_enabled(enabled, egui::Button::new("Thêm văn bản"))
-                    .clicked()
-                {
-                    self.post
-                        .variables
-                        .insert(key.clone(), core::Variable::Text(String::new()));
-                    self.variable_key.clear();
-                }
-                if ui
-                    .add_enabled(enabled, egui::Button::new("Thêm liên kết"))
-                    .clicked()
-                {
-                    self.post.variables.insert(
-                        key,
-                        core::Variable::Link {
-                            label: String::new(),
-                            url: String::new(),
-                        },
-                    );
-                    self.variable_key.clear();
-                }
-            });
-        });
-        components::heading(ui, "Media");
         if !ui.ctx().input(|i| i.raw.dropped_files.is_empty()) {
             let files = ui.ctx().input(|i| {
                 i.raw
@@ -1444,20 +1482,55 @@ impl App {
                 Err(error) => components::error(ui, &error.to_string()),
             });
         }
-        if let Some(pool) = Self::add_buttons(ui, preview.is_some_and(|item| item.is_ok())) {
-            self.post.pool = Some(pool);
-            if let Some(id) = self.save_to_pool(self.post.clone(), self.post_id, pool) {
+        let valid = preview.is_some_and(|result| result.is_ok());
+        let save = if let Some(pool) = tab {
+            let label = if self.post_id.is_some() {
+                "Lưu thay đổi".to_string()
+            } else {
+                pool.button()
+            };
+            ui.add_enabled(valid, button_primary(&label))
+                .clicked()
+                .then_some(pool)
+        } else {
+            self.add_buttons(ui, valid)
+        };
+        if let Some(pool) = save
+            && let Some(id) = self.save_to_pool(self.post.clone(), self.post_id, pool)
+        {
+            if tab.is_none() {
+                self.new_post();
+            } else {
+                self.post.pool = Some(pool);
                 self.post_id = Some(id);
             }
         }
         if self.post_id.is_none()
-            && let Ok(text) = serde_json::to_string(&self.post)
+            && (edited || !self.post.media.is_empty())
+            && let Ok(text) = serde_json::to_string(&PostData {
+                pool: tab,
+                ..self.post.clone()
+            })
             && text != self.draft_snapshot
             && core::atomic(&self.root.join("draft.json"), text.as_bytes()).is_ok()
         {
             self.draft_snapshot = text;
         }
-        ui.collapsing("Nâng cao · preset và nhập hàng loạt",|ui|{
+        ui.collapsing("Nâng cao",|ui|{
+        egui::ComboBox::from_id_salt("post-preset")
+            .width(ui.available_width())
+            .selected_text(
+                presets
+                    .iter()
+                    .find(|(id, _, _)| id == &self.post.preset)
+                    .map_or(&self.post.preset, |(_, title, _)| title),
+            )
+            .show_ui(ui, |ui| {
+                for (id, title, _) in &presets {
+                    ui.selectable_value(&mut self.post.preset, id.clone(), title);
+                }
+            });
+
             for (id,title,body) in &presets {
                 if ui.small_button(title).clicked(){self.preset_id=id.clone();self.preset_title=title.clone();self.preset_body=body.clone();}
             }
@@ -1475,25 +1548,17 @@ impl App {
             if ui.button("Nhập vào kho").clicked(){
                 let result=(||->Result<usize>{
                     let posts=core::import(Path::new(&self.import),&self.cfg.posts.default_preset)?;
-                    for post in &posts{db::save_post(&mut self.db,None,post)?;}
+                    for mut post in posts.iter().cloned(){post.pool=tab.or(post.pool);db::save_post(&mut self.db,None,&post)?;}
                     Ok(posts.len())
                 })();
                 self.outcome(result,"Đã nhập tin nhắn");
             }
-            ui.add(egui::TextEdit::multiline(&mut self.variables).desired_width(f32::INFINITY).hint_text("Biến JSON"));
-            ui.horizontal(|ui|{
-                if ui.small_button("Xuất biến").clicked(){self.variables=serde_json::to_string_pretty(&self.post.variables).unwrap_or_default();}
-                if ui.small_button("Áp dụng JSON").clicked(){
-                    let parsed=serde_json::from_str(&self.variables).map_err(|_|"JSON biến không hợp lệ".into());
-                    if let Some(variables)=self.outcome(parsed,"Đã áp dụng JSON"){self.post.variables=variables;}
-                }
-            });
         });
     }
-    fn add_buttons(ui: &mut egui::Ui, enabled: bool) -> Option<core::MessagePool> {
+    fn add_buttons(&self, ui: &mut egui::Ui, enabled: bool) -> Option<core::MessagePool> {
         let mut selected = None;
         ui.horizontal_wrapped(|ui| {
-            for pool in core::MessagePool::ALL {
+            for pool in self.cfg.posts.pools() {
                 if ui
                     .add_enabled(enabled, egui::Button::new(pool.button()))
                     .clicked()
@@ -1565,10 +1630,15 @@ impl App {
                     self.refreshed = None;
                 }
                 for (id, post, _) in db::posts(&self.db).unwrap_or_default().into_iter().rev() {
-                    if post
-                        .pool
-                        .is_some_and(|pool| !self.cfg.posts.enabled_pools[pool as usize])
-                    {
+                    if post.pool.is_some_and(|pool| {
+                        !self
+                            .cfg
+                            .posts
+                            .enabled_pools
+                            .get(pool.index())
+                            .copied()
+                            .unwrap_or(false)
+                    }) {
                         continue;
                     }
                     if post.preset == "plain" && post.media.is_empty() && post.variables.is_empty()
@@ -1608,11 +1678,11 @@ impl App {
     fn allocation(&mut self, ui: &mut egui::Ui) {
         ui.collapsing("Tỷ lệ chia tài khoản", |ui| {
             ui.label("Số càng lớn, hệ càng được dùng thường xuyên.");
-            for pool in core::MessagePool::ALL {
+            for pool in self.cfg.posts.pools() {
                 ui.horizontal(|ui| {
                     ui.label(pool.label());
                     ui.add(
-                        egui::DragValue::new(&mut self.cfg.posts.pool_weights[pool as usize])
+                        egui::DragValue::new(&mut self.cfg.posts.pool_weights[pool.index()])
                             .range(1..=255),
                     );
                 });
@@ -2185,7 +2255,6 @@ impl App {
             preset: "plain".into(),
             ..Default::default()
         };
-        self.variables = "{}".into();
         self.template_editor = Default::default();
     }
     fn node_action(&mut self, ctx: &egui::Context, index: usize) {
@@ -2195,7 +2264,7 @@ impl App {
             0 if !self.profiles_dir.trim().is_empty() => self.scan_profiles(),
             0 => ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("profiles-dir"))),
             1 => ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("group-input"))),
-            2 => self.new_post(),
+            2 => (),
             3 | 5 => self.preview(),
             6 => {
                 let path: Option<String> = self
@@ -2913,6 +2982,11 @@ impl eframe::App for App {
                 Reply::GroupImportSummary(summary) => {
                     self.note = "Đã lưu danh sách nhóm".into();
                     self.group_import_summary = Some(summary);
+                }
+                Reply::CheckedGroups(text) => {
+                    self.checking_groups = false;
+                    self.note = text;
+                    self.refreshed = None;
                 }
                 Reply::MembershipDone(error) => {
                     self.membership_running = false;

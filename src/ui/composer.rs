@@ -101,6 +101,25 @@ impl TextBuffer for Buffer {
     }
 }
 
+pub(super) fn summary(source: &str) -> String {
+    Buffer::parse(source)
+        .text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn clean_link(value: &str) -> &str {
+    let mut url = value.trim();
+    while let Some(inner) = url
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        url = inner.trim();
+    }
+    url
+}
+
 impl Editor {
     pub(super) fn show(&mut self, ui: &mut egui::Ui, source: &mut String, rows: usize) -> bool {
         if self.source != *source {
@@ -140,7 +159,18 @@ impl Editor {
         if let Some(range) = edit.cursor_range
             && edit.response.has_focus()
         {
-            self.selection = range.as_sorted_char_range();
+            let selected = range.as_sorted_char_range();
+            if self.selection != selected {
+                self.link = None;
+                if !selected.is_empty() && selected.end <= buffer.styles.len() {
+                    let url = buffer.styles[selected.start]
+                        .url
+                        .clone()
+                        .unwrap_or_default();
+                    self.link = Some((selected.clone(), url));
+                }
+                self.selection = selected;
+            }
         }
         if self.selection.end > buffer.styles.len() {
             self.selection = 0..0;
@@ -179,15 +209,14 @@ impl Editor {
                         changed = true;
                     }
                 }
-                let label = if target.is_some() {
-                    "Sửa link"
-                } else {
-                    "Gắn link"
-                };
-                if ui
-                    .add_enabled(!range.is_empty(), egui::Button::new(label))
-                    .on_hover_text("Bôi đen chữ hoặc emoji để gắn link")
-                    .clicked()
+                if self.link.is_none()
+                    && ui
+                        .small_button(if target.is_some() {
+                            "Sửa link"
+                        } else {
+                            "Gắn link"
+                        })
+                        .clicked()
                 {
                     self.link = Some((range, target.unwrap_or_default()));
                 }
@@ -196,14 +225,25 @@ impl Editor {
         let mut close = false;
         if let Some((span, url)) = &mut self.link {
             ui.horizontal_wrapped(|ui| {
-                ui.add(egui::TextEdit::singleline(url).hint_text("https://…"));
+                let input = ui.add(
+                    egui::TextEdit::singleline(url)
+                        .hint_text("Dán liên kết…")
+                        .desired_width((ui.available_width() - 190.).max(120.)),
+                );
+                if input.changed() && clean_link(url) != url {
+                    *url = clean_link(url).to_owned();
+                }
                 let valid = core::https_url(url.trim()).is_some()
                     && !url.contains(['(', ')', '\n'])
                     && !buffer.char_range(span.clone()).contains(['[', ']', '\n']);
                 let apply = ui
                     .add_enabled(valid, egui::Button::new("Áp dụng"))
-                    .clicked();
-                let remove = ui.button("Gỡ link").clicked();
+                    .clicked()
+                    || (valid
+                        && input.lost_focus()
+                        && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                let remove = buffer.styles[span.clone()].iter().any(|s| s.url.is_some())
+                    && ui.button("Gỡ link").clicked();
                 if apply || remove {
                     for style in &mut buffer.styles[span.clone()] {
                         style.url = apply.then(|| url.trim().to_owned());
@@ -228,6 +268,12 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn links_and_summaries() {
+        assert_eq!(clean_link(" (( https://t.me/demo )) "), "https://t.me/demo");
+        assert_eq!(summary("**[Tin](https://t.me/demo)**\n mới"), "Tin mới");
+    }
 
     #[test]
     fn duplicate_labels_keep_distinct_destinations_after_paste_and_edit() {

@@ -10,6 +10,9 @@ use rusqlite::{Connection, OptionalExtension};
 
 #[derive(Clone)]
 struct QueueRow {
+    enabled: bool,
+    check: usize,
+    failed: bool,
     id: i64,
     peer: Option<i64>,
     account: String,
@@ -31,7 +34,7 @@ pub(super) struct Dashboard {
     paused: bool,
     available: i64,
     queued: i64,
-    pool_counts: [usize; 4],
+    pool_counts: Vec<usize>,
     last: String,
     blocker: Option<(usize, &'static str)>,
     cycle: i64,
@@ -57,7 +60,7 @@ impl Dashboard {
             "SELECT count(*) FROM groups g WHERE g.enabled=1 AND NOT EXISTS(SELECT 1 FROM publish_intents i WHERE i.peer=g.peer AND i.cycle=(SELECT MAX(id) FROM cycles) AND i.state!='cancelled')",
         )?;
         let posts = count("SELECT count(*) FROM posts WHERE preset!='__direct'")?;
-        let mut pool_counts = [0_usize; 4];
+        let mut pool_counts = vec![0_usize; cfg.posts.pool_weights.len()];
         let mut selected_posts = 0;
         let mut counts = db.prepare(
             "SELECT p.preset,json_extract(v.data,'$.pool'),count(*) FROM posts p
@@ -69,7 +72,11 @@ impl Dashboard {
             let pool: Option<String> = row.get(1)?;
             let n: usize = row.get(2)?;
             if let Some(name) = pool {
-                if let Some(index) = ["A", "B", "C", "D"].iter().position(|label| *label == name) {
+                if let Some(index) = core::MessagePool::try_from(name)
+                    .ok()
+                    .map(|p| p.index())
+                    .filter(|i| *i < pool_counts.len())
+                {
                     pool_counts[index] += n;
                 }
             } else if row.get::<_, String>(0)? == cfg.posts.default_preset {
@@ -77,8 +84,8 @@ impl Dashboard {
             }
         }
         let rotating = cfg.posts.daily_ab && cfg.posts.message.is_none();
-        let missing_pool =
-            rotating && !(0..4).any(|i| cfg.posts.enabled_pools[i] && pool_counts[i] > 0);
+        let missing_pool = rotating
+            && !(0..pool_counts.len()).any(|i| cfg.posts.enabled_pools[i] && pool_counts[i] > 0);
         let presets = count("SELECT count(*) FROM presets WHERE id!='__direct'")?;
         let saved = count(
             "SELECT count(*) FROM captures WHERE status IN ('verified_manual','verified_desktop')",
@@ -198,6 +205,7 @@ impl Dashboard {
             WHERE i.peer=? AND i.state='confirmed' ORDER BY i.cycle DESC,i.id DESC LIMIT 1")?;
         let mut errors = db.prepare("SELECT s.detail FROM publish_stage s JOIN runs b ON b.id=s.run
             JOIN group_permissions p ON p.id=s.permission WHERE p.group_id=? AND b.cycle=? ORDER BY s.run DESC LIMIT 1")?;
+        let mut checks = db.prepare("SELECT status,checked FROM group_checks WHERE group_id=?")?;
         let mut rows = Vec::new();
         for g in db::groups(db)? {
             let receipt = receipts
@@ -215,8 +223,22 @@ impl Dashboard {
             let posted = receipt.as_ref().is_some_and(|r| r.4 == cycle);
             let problem: Option<String> =
                 errors.query_row([g.id, cycle], |r| r.get(0)).optional()?;
-            let failed = problem.is_some()
-                || matches!(g.state.as_deref(), Some("failed" | "uncertain" | "blocked"));
+            let check_info = checks
+                .query_row([g.id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                })
+                .optional()?;
+            let check = match check_info.as_ref().map(|c| c.0.as_str()) {
+                Some("verified") => 6,
+                Some("bad_link") => 7,
+                Some("not_group") => 8,
+                Some("inaccessible" | "restricted" | "conflict") => 9,
+                _ => 10,
+            };
+            let failed = !posted
+                && (matches!(check, 7..=9)
+                    || problem.is_some()
+                    || matches!(g.state.as_deref(), Some("failed" | "uncertain" | "blocked")));
             let state = if !g.enabled {
                 "disabled"
             } else if posted {
@@ -258,7 +280,24 @@ impl Dashboard {
             } else {
                 (String::new(), String::new())
             };
+            let mut detail = detail;
+            if let Some((status, stamp)) = check_info {
+                let time = chrono::DateTime::from_timestamp(stamp, 0)
+                    .map(|t| cfg.local(t).format("%d/%m %H:%M").to_string())
+                    .unwrap_or_default();
+                detail = format!(
+                    "{} · {} · {} · {}  {}",
+                    core::membership::label(&status),
+                    g.title,
+                    g.peer.map(|p| p.to_string()).unwrap_or_default(),
+                    time,
+                    detail
+                );
+            }
             rows.push(QueueRow {
+                enabled: g.enabled,
+                check,
+                failed,
                 id: g.id,
                 peer: g.peer,
                 account,
@@ -486,8 +525,13 @@ impl App {
                 (3, "Đã gửi"),
                 (5, "Lỗi"),
                 (4, "Đã tắt"),
+                (6, "Đã xác minh"),
+                (7, "Sai/hết hạn"),
+                (8, "Không phải nhóm"),
+                (9, "Không truy cập"),
+                (10, "Chưa xác minh"),
             ];
-            if ui.available_width() < 510. {
+            if ui.available_width() < 1050. {
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.query)
@@ -525,26 +569,74 @@ impl App {
                             1 => matches!(row.state, "next" | "running"),
                             2 => row.state != "posted",
                             3 => row.state == "posted",
-                            4 => row.state == "disabled",
-                            5 => row.state == "error",
+                            4 => !row.enabled,
+                            5 => row.failed,
+                            6..=10 => row.check == self.filter,
                             _ => true,
                         }
                 })
                 .map(|(i, _)| i)
                 .collect();
-            ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut self.reverse, "Tên A–Z");
-                self.list_actions(
-                    ui,
-                    db::List::Groups,
-                    query.is_empty() && self.filter == 0 && !self.reverse,
-                );
-            });
             if self.reverse {
                 indices.sort_by_key(|index| self.metrics.rows[*index].group.to_lowercase());
             }
             let order: Vec<_> = indices.iter().map(|&i| self.metrics.rows[i].id).collect();
             let reorder = query.is_empty() && self.filter == 0 && !self.reverse;
+            let visible: std::collections::BTreeSet<_> = order.iter().copied().collect();
+            self.groups_marked.retain(|id| visible.contains(id));
+            let focus = ui.id().with("queue-focus");
+            if ui
+                .interact(
+                    egui::Rect::from_min_size(ui.cursor().min, egui::Vec2::ZERO),
+                    focus,
+                    egui::Sense::focusable_noninteractive(),
+                )
+                .has_focus()
+            {
+                if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::A)) {
+                    self.groups_marked = visible;
+                }
+                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                    self.groups_marked.clear();
+                    self.selection_anchor = None;
+                }
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut self.reverse, "Tên A–Z");
+                self.list_actions(ui, db::List::Groups, reorder);
+                let ids: Vec<_> = self.groups_marked.iter().copied().collect();
+                if !ids.is_empty() {
+                    ui.label(format!("Đã chọn {} nhóm", ids.len()));
+                    for (label, on) in [("Bật", true), ("Tắt", false)] {
+                        if ui.button(label).clicked() {
+                            self.set_enabled(db::List::Groups, &ids, on);
+                        }
+                    }
+                    self.remove_groups_button(ui, &ids);
+                }
+                if ui
+                    .add_enabled(
+                        !order.is_empty() && !self.membership_running && !self.checking_groups,
+                        egui::Button::new(if ids.is_empty() {
+                            "Kiểm tra danh sách"
+                        } else {
+                            "Kiểm tra đã chọn"
+                        }),
+                    )
+                    .clicked()
+                    && self.save_pending()
+                {
+                    self.checking_groups = self
+                        .tx
+                        .send(super::Task::CheckGroups(if ids.is_empty() {
+                            order.clone()
+                        } else {
+                            ids
+                        }))
+                        .is_ok();
+                    self.note = "Đang kiểm tra nhóm…".into();
+                }
+            });
             let height = (ui.ctx().screen_rect().bottom() - ui.cursor().top() - 52.).max(115.);
             let row_height = if ui.available_width() > 540. {
                 46.
@@ -588,12 +680,23 @@ impl App {
                         "disabled" => ("Đã tắt", Color32::from_gray(100)),
                         _ => ("Chưa đến lượt", bento::MUTED),
                     };
+                    let selected = self.groups_marked.contains(&row.id);
+                    let color = if row.failed {
+                        Color32::LIGHT_RED
+                    } else {
+                        color
+                    };
                     let width = (ui.available_width() - 14.).max(0.);
                     let result = egui::Frame::new()
+                        .fill(if selected {
+                            Color32::from_rgb(23, 61, 111)
+                        } else {
+                            Color32::TRANSPARENT
+                        })
                         .corner_radius(4.)
                         .stroke(egui::Stroke::new(
                             1.,
-                            if row.state == "next" {
+                            if row.failed || row.state == "next" {
                                 color
                             } else {
                                 bento::BORDER
@@ -607,57 +710,67 @@ impl App {
                                 if !row.avatar.is_empty() {
                                     self.avatar(ui, &row.avatar);
                                 }
-                                ui.vertical(|ui| {
-                                    let width = (ui.available_width()
-                                        - if row.intent.is_some() && row_height < 50. {
-                                            178.
-                                        } else {
-                                            7.
-                                        })
-                                    .max(60.);
-                                    ui.allocate_ui_with_layout(
-                                        egui::vec2(width, 28.),
-                                        egui::Layout::top_down(egui::Align::Min),
-                                        |ui| {
-                                            ui.set_min_width(width);
-                                            ui.set_max_width(width);
-                                            if ui
-                                                .add(
-                                                    egui::Label::new(
-                                                        RichText::new(&row.group).strong(),
-                                                    )
-                                                    .truncate()
-                                                    .sense(egui::Sense::click()),
-                                                )
-                                                .clicked()
-                                            {
-                                                self.select_row(
-                                                    ui,
-                                                    db::List::Groups,
-                                                    &order,
-                                                    row.id,
-                                                );
-                                                self.open_group_details(row.id);
-                                            }
-                                            let detail =
-                                                [label, row.account.as_str(), row.detail.as_str()]
-                                                    .into_iter()
-                                                    .filter(|text| !text.is_empty())
-                                                    .collect::<Vec<_>>()
-                                                    .join(" · ");
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&detail).small().color(color),
-                                                )
-                                                .truncate(),
+                                let w = (ui.available_width()
+                                    - 100.
+                                    - if row.intent.is_some() && row_height < 50. {
+                                        175.
+                                    } else {
+                                        0.
+                                    })
+                                .max(40.);
+                                let hit = ui.allocate_ui_with_layout(
+                                    egui::vec2(w, 32.),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        ui.set_width(w);
+                                        ui.spacing_mut().item_spacing.y = 0.;
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(format!(
+                                                    "{}{}",
+                                                    if selected { "✓  " } else { "" },
+                                                    row.group
+                                                ))
+                                                .strong(),
                                             )
-                                            .on_hover_text(detail);
-                                        },
-                                    );
-                                });
+                                            .truncate(),
+                                        );
+                                        let detail =
+                                            [label, row.account.as_str(), row.detail.as_str()]
+                                                .into_iter()
+                                                .filter(|s| !s.is_empty())
+                                                .collect::<Vec<_>>()
+                                                .join(" · ");
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&detail).small().color(color),
+                                            )
+                                            .truncate(),
+                                        );
+                                        detail
+                                    },
+                                );
+                                let click = ui
+                                    .interact(
+                                        hit.response.rect,
+                                        ui.id().with(("queue", row.id)),
+                                        egui::Sense::click(),
+                                    )
+                                    .on_hover_text(hit.inner);
+                                if click.clicked() {
+                                    self.select_row(ui, db::List::Groups, &order, row.id);
+                                    ui.memory_mut(|m| m.request_focus(focus));
+                                }
+                                if click.double_clicked() {
+                                    self.open_group_details(row.id);
+                                }
                                 if row_height < 50. && row.intent.is_some() {
                                     self.queue_receipt_actions(ui, &row);
                                 }
+                                if super::lists::toggle(ui, row.enabled).clicked() {
+                                    self.set_enabled(db::List::Groups, &[row.id], !row.enabled);
+                                }
+                                self.remove_groups_button(ui, &[row.id]);
                             });
                             if row_height >= 50. && row.intent.is_some() {
                                 ui.horizontal(|ui| self.queue_receipt_actions(ui, &row));
@@ -670,6 +783,26 @@ impl App {
         });
     }
 
+    fn remove_groups_button(&mut self, ui: &mut egui::Ui, ids: &[i64]) {
+        ui.menu_button("Xóa", |ui| {
+            if ui
+                .button(format!("Gỡ {} nhóm khỏi danh sách", ids.len()))
+                .clicked()
+            {
+                let result = db::remove_rows(&mut self.db, db::List::Groups, ids);
+                if self.outcome(result, "Đã gỡ nhóm").is_some() {
+                    self.groups_marked.clear();
+                    self.selection_anchor = None;
+                    self.review = None;
+                    self.refreshed = None;
+                    if self.group.is_some_and(|id| ids.contains(&id)) {
+                        self.group = None;
+                    }
+                }
+                ui.close_menu();
+            }
+        });
+    }
     fn queue_receipt_actions(&mut self, ui: &mut egui::Ui, row: &QueueRow) {
         if ui
             .add_enabled(row.has_link, egui::Button::new("Mở bài").small())
@@ -778,9 +911,9 @@ impl App {
                 if ui.small_button("Chia tài khoản").clicked() {
                     self.select(3);
                 }
-                for pool in core::MessagePool::ALL {
-                    let index = pool as usize;
-                    let n = self.metrics.pool_counts[index];
+                for pool in self.cfg.posts.pools() {
+                    let index = pool.index();
+                    let n = self.metrics.pool_counts.get(index).copied().unwrap_or(0);
                     if n == 0 {
                         ui.add_enabled(
                             false,
@@ -823,7 +956,7 @@ impl App {
                     preset: "plain".into(),
                     ..Default::default()
                 };
-                if let Some(pool) = Self::add_buttons(ui, true) {
+                if let Some(pool) = self.add_buttons(ui, true) {
                     self.save_to_pool(post, None, pool);
                 }
             }

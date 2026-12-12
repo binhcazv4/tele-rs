@@ -3,25 +3,63 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(try_from = "String", into = "String")]
 pub enum MessagePool {
     A,
     B,
     C,
     D,
+    Extra(usize),
 }
-
 impl MessagePool {
     pub const ALL: [Self; 4] = [Self::A, Self::B, Self::C, Self::D];
-    pub fn button(self) -> &'static str {
-        ["Thêm vào A", "Thêm vào B", "Thêm vào C", "Thêm vào D"][self as usize]
+    pub fn at(i: usize) -> Self {
+        Self::ALL.get(i).copied().unwrap_or(Self::Extra(i))
     }
-    pub fn label(self) -> &'static str {
+    pub fn index(self) -> usize {
         match self {
-            Self::A => "Hệ A",
-            Self::B => "Hệ B",
-            Self::C => "Hệ C",
-            Self::D => "Hệ D",
+            Self::A => 0,
+            Self::B => 1,
+            Self::C => 2,
+            Self::D => 3,
+            Self::Extra(i) => i,
         }
+    }
+    pub fn label(self) -> String {
+        format!("Hệ {}", String::from(self))
+    }
+    pub fn button(self) -> String {
+        format!("Thêm vào {}", String::from(self))
+    }
+}
+impl From<MessagePool> for String {
+    fn from(pool: MessagePool) -> String {
+        let mut i = pool.index();
+        let mut out = String::new();
+        loop {
+            out.insert(0, (65 + (i % 26) as u8) as char);
+            if i < 26 {
+                break;
+            }
+            i = i / 26 - 1;
+        }
+        out
+    }
+}
+impl TryFrom<String> for MessagePool {
+    type Error = &'static str;
+    fn try_from(value: String) -> std::result::Result<Self, Self::Error> {
+        let mut n = 0usize;
+        for c in value.bytes() {
+            if !c.is_ascii_uppercase() {
+                return Err("Sai hệ");
+            }
+            n = n
+                .checked_mul(26)
+                .and_then(|v| v.checked_add((c - 64) as usize))
+                .ok_or("Sai hệ")?;
+        }
+        Ok(Self::at(n.checked_sub(1).ok_or("Thiếu hệ")?))
     }
 }
 

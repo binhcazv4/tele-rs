@@ -23,6 +23,7 @@ pub enum Task {
     ImportGroups(String),
     ImportGroupsFile(PathBuf),
     JoinGroups,
+    CheckGroups(Vec<i64>),
     Start(Option<String>),
     Reconcile(i64, i64),
     Preview(Option<String>),
@@ -60,6 +61,7 @@ pub enum Reply {
     Monitors(Vec<desktop::Monitor>),
     CaptureTest(core::independent::Captured),
     MembershipDone(Option<String>),
+    CheckedGroups(String),
     GroupImportSummary(String),
 }
 
@@ -98,6 +100,7 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                 continue;
             }
             let desktop_task = matches!(task, Some(Task::Desktop(..) | Task::ManageDesktop(..)));
+            let checking = matches!(task, Some(Task::CheckGroups(_)));
             let membership_task = matches!(task, Some(Task::JoinGroups));
             let result = (|| -> Result<Option<Reply>> {
                 if let Some(Task::Backup(folder)) = &task {
@@ -226,7 +229,12 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                     // The lock covers both session files and persisted in-flight state.
                     if !matches!(
                         task,
-                        Some(Task::Test | Task::TestReport(..) | Task::JoinGroups)
+                        Some(
+                            Task::Test
+                                | Task::TestReport(..)
+                                | Task::JoinGroups
+                                | Task::CheckGroups(_)
+                        )
                     ) {
                         database::recover(&mut db)?;
                     }
@@ -251,6 +259,10 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                         "Đã xác thực Telegram ID {}",
                         core::verify(&db, worker, &path)?
                     ),
+                    Some(Task::CheckGroups(ids)) => {
+                        core::membership::verify_groups(&mut db, worker, &ids)?;
+                        "Đã kiểm tra nhóm".into()
+                    }
                     Some(Task::JoinGroups) => {
                         core::membership::run(&mut db, worker, || context.request_repaint())?;
                         return Ok(None);
@@ -388,6 +400,16 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
             if qr_lock.is_none() {
                 worker = None;
                 ticks = 0;
+            }
+            if checking {
+                let text = result
+                    .err()
+                    .map_or_else(|| "Đã kiểm tra nhóm".into(), |e| e.to_string());
+                if reply.send(Reply::CheckedGroups(text)).is_err() {
+                    break;
+                }
+                context.request_repaint();
+                continue;
             }
             if membership_task {
                 if reply

@@ -114,24 +114,27 @@ pub(crate) fn preview_dashboard(
 
 struct DailyPools {
     day: usize,
-    messages: [Vec<(i64, PostData, String)>; 4],
+    messages: Vec<Vec<(i64, PostData, String)>>,
     wheel: Vec<usize>,
 }
 
 impl DailyPools {
     fn load(db: &Connection, day: usize, cfg: &super::Posts) -> Result<Self> {
-        let mut messages: [Vec<_>; 4] = std::array::from_fn(|_| Vec::new());
+        let mut messages = vec![Vec::new(); cfg.pool_weights.len()];
         let mut stmt = db.prepare(
             "SELECT v.id,v.data,t.body FROM posts p
             JOIN post_versions v ON v.id=(SELECT MAX(id) FROM post_versions WHERE post=p.id)
             JOIN presets t ON t.id=p.preset
-            WHERE json_extract(v.data,'$.pool') IN ('A','B','C','D') ORDER BY p.id",
+            WHERE json_extract(v.data,'$.pool') IS NOT NULL AND p.preset!='__direct' ORDER BY p.id",
         )?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             let post: PostData = serde_json::from_str(&row.get::<_, String>(1)?)?;
             let Some(pool) = post.pool else { continue };
-            let index = pool as usize;
+            let index = pool.index();
+            if index >= messages.len() || cfg.removed_pools.contains(&index) {
+                continue;
+            }
             messages[index].push((row.get(0)?, post, row.get(2)?));
         }
         // Interleave the slots so shorter batches also alternate between pools.
@@ -154,14 +157,26 @@ impl DailyPools {
         })
     }
 
-    fn select(&self, account_index: usize) -> &(i64, PostData, String) {
+    fn select(&self, account_index: usize, accounts: usize) -> &(i64, PostData, String) {
         let position = self.day + account_index;
         let pool = self.wheel[position % self.wheel.len()];
         let choices = &self.messages[pool];
         let offset = (0..account_index)
             .filter(|i| self.wheel[(self.day + i) % self.wheel.len()] == pool)
             .count();
-        &choices[(self.day + offset) % choices.len()]
+        // Count earlier days on which this pool was assigned to at least one account.
+        let active = |day: usize| {
+            (0..accounts.min(self.wheel.len()))
+                .any(|i| self.wheel[(day + i) % self.wheel.len()] == pool)
+        };
+        let days = if accounts >= self.wheel.len() {
+            self.day
+        } else {
+            let n = self.wheel.len();
+            self.day / n * (0..n).filter(|&d| active(d)).count()
+                + (0..self.day % n).filter(|&d| active(d)).count()
+        };
+        &choices[(days + offset) % choices.len()]
     }
 }
 
@@ -260,7 +275,8 @@ fn preview_for(
             .optional()?
             .unwrap_or(0);
         if let Some(pools) = &pools {
-            let (version, post, body) = pools.select(allocated % publishers.len());
+            let (version, post, body) =
+                pools.select(allocated % publishers.len(), publishers.len());
             let rendered = render(body, post)?;
             let hashes = if hash_attachments {
                 media_hashes(&rendered)?
@@ -313,7 +329,7 @@ fn preview_for(
             },
             preset: if pools.is_some() {
                 post.pool
-                    .map_or_else(|| post.preset.clone(), |pool| pool.label().into())
+                    .map_or_else(|| post.preset.clone(), |pool| pool.label())
             } else {
                 post.preset.clone()
             },
@@ -397,7 +413,10 @@ fn execute(
 ) -> Result<&'static str> {
     let mut working = plan.clone();
     let mut incomplete = false;
-    for index in 0..working.entries.len() {
+    let mut cursor = 0;
+    while cursor < working.entries.len() {
+        let index = cursor;
+        cursor += 1;
         let mut entry = working.entries[index].clone();
         if db.query_row("SELECT EXISTS(SELECT 1 FROM publish_intents WHERE run=? AND peer=? AND state='confirmed')",
             params![run,entry.peer],|r|r.get::<_,bool>(0))? { continue; }
@@ -465,6 +484,45 @@ fn execute(
                 Some(entry.permission),
             )?;
             if !matches!(status, "joined" | "already_joined") {
+                if matches!(status, "bad_link" | "not_group") {
+                    let tx =
+                        db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                    stage(&tx, run, entry.permission, super::membership::label(status))?;
+                    super::membership::record_check(&tx, group, status)?;
+                    tx.execute("UPDATE groups SET enabled=0 WHERE id=?", [group])?;
+                    let assigned: std::collections::HashSet<_> =
+                        working.entries.iter().filter_map(|e| e.group_id).collect();
+                    for candidate in db::groups(&tx)? {
+                        if !candidate.enabled || assigned.contains(&candidate.id) {
+                            continue;
+                        }
+                        if let Some(peer) = candidate.peer
+                            && (db::used_in_cycle(&tx, plan.cycle, peer)?
+                                || working.entries.iter().any(|e| e.peer == peer))
+                        {
+                            continue;
+                        }
+                        tx.execute(
+                            "UPDATE group_permissions SET active=0 WHERE group_id=?",
+                            [candidate.id],
+                        )?;
+                        tx.execute("INSERT INTO group_permissions(group_id,account,scope,approved_at) VALUES (?,?,'Tự phân công',?)",params![candidate.id,entry.account,Utc::now().to_rfc3339()])?;
+                        entry.permission = tx.last_insert_rowid();
+                        entry.group_id = Some(candidate.id);
+                        entry.peer = candidate.peer.unwrap_or(0);
+                        entry.group = super::group_label(&candidate.input, &candidate.title);
+                        working.entries[index] = entry;
+                        tx.execute(
+                            "UPDATE runs SET plan=?2 WHERE id=?1",
+                            params![run, serde_json::to_string(&working)?],
+                        )?;
+                        cursor = index;
+                        break;
+                    }
+                    tx.commit()?;
+                    incomplete |= cursor != index;
+                    continue;
+                }
                 stage(db, run, entry.permission, super::membership::label(status))?;
                 let _ = log(
                     root,

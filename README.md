@@ -1,8 +1,16 @@
 # BG_PR3A
 
-## Dùng mẫu A, B, C và D
+## Quản lý nhóm ngay trong vòng gửi
 
-1. Nhập hoặc dán tin nhắn. Bấm **Thêm vào A**, **Thêm vào B**, **Thêm vào C** hoặc **Thêm vào D**. Mẫu cũ có thể mở lại từ thẻ **Tin nhắn**.
+Nhấp một dòng để chọn, Ctrl + nhấp để thêm hoặc bỏ từng dòng, Shift + nhấp để chọn một dải. Khi danh sách có tiêu điểm, Ctrl+A chọn tất cả kết quả đang lọc, Esc bỏ chọn. Nhấp đúp để mở chi tiết. Nền xanh lam và dấu tích cho biết dòng đã chọn. Bật, Tắt và Xóa chỉ áp dụng cho lựa chọn còn hiển thị. Xóa nhóm khỏi danh sách không rời nhóm trên Telegram.
+
+**Kiểm tra danh sách** dùng tài khoản gửi khả dụng đầu tiên để xác minh các nhóm đang hiển thị mà không tham gia. Khi đã chọn dòng, nút chuyển thành **Kiểm tra đã chọn**. Xem bộ lọc xác minh để phân biệt liên kết sai, đích khác loại và nhóm không truy cập được. Thông tin riêng tư chưa được Telegram trả về sẽ để trống.
+
+Trong lượt gửi, nếu Telegram xác nhận liên kết sai, hết hạn hoặc đích không phải nhóm, ứng dụng tắt dòng đó và chuyển nguyên tài khoản, hệ và mẫu sang nhóm chưa nhận tiếp theo. Lỗi mạng, FloodWait, chờ duyệt hoặc kết quả chưa rõ không kích hoạt gửi bù.
+
+## Dùng hệ mẫu
+
+1. Mở **Tin nhắn**, chọn tab A, B, C, D hoặc **+ Hệ**. Nhập hoặc dán tin rồi lưu ngay vào tab hiện tại. Khi đổi tab, ứng dụng giữ bản nháp trong phiên làm việc. Xóa hệ sẽ gỡ cả mẫu của hệ đó khỏi danh sách, giữ lại lịch sử gửi.
 2. Đánh dấu hệ muốn dùng. Hệ trống tự tắt. Bỏ dấu để tạm ngừng dùng hệ mà vẫn giữ mẫu. Khi thêm mẫu đầu tiên, app dùng trạng thái đã lưu.
 3. Chọn **Xoay hệ mỗi ngày** để lưu lựa chọn cho cả gửi thủ công và lịch. **Xem trước** hiển thị tài khoản, nhóm và mẫu. Bấm **Gửi** để chạy.
 
@@ -10,7 +18,7 @@ Trọng số mặc định là 2, 3, 1, 1 theo thứ tự A, B, C, D. Khi chỉ 
 
 ## Soạn tin và gắn liên kết
 
-Bôi đen chữ hoặc emoji, chọn **Gắn link**, nhập URL HTTPS rồi bấm **Áp dụng**. Đặt con trỏ trong liên kết để sửa hoặc gỡ. Các đoạn trùng chữ có thể trỏ tới những địa chỉ khác nhau.
+Bôi đen chữ hoặc emoji để hiện ô liên kết. Dán URL HTTPS rồi Enter hoặc bấm **Áp dụng**. Ứng dụng tự bỏ cặp ngoặc ngoài khi dán `(URL)`. Đặt con trỏ trong liên kết để sửa hoặc gỡ. Các đoạn trùng chữ có thể trỏ tới những địa chỉ khác nhau.
 
 Dán Markdown như `**[Tham gia](https://t.me/example1) và [Tham gia](https://t.me/example2)**`. App ưu tiên HTML có định dạng trùng với chữ đã sao chép. Dạng chữ thường như `Tham gia (https://t.me/example1)` được nhận diện theo dòng và vị trí emoji. Nếu cần chỉ rõ ranh giới, dùng Markdown hoặc bôi đen chữ rồi gắn link. Mở **Nhóm** để nhập danh sách, bấm từng thẻ trên màn hình chính để xem chi tiết.
 
