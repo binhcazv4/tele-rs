@@ -2,6 +2,8 @@
 
 ## Kế hoạch bản tiếp theo
 
+- Chọn nhóm ngay trong danh sách vòng gửi như trình quản lý tệp. Nhấp thường chỉ giữ dòng vừa nhấp, Ctrl + nhấp thêm hoặc bỏ từng dòng, Shift + nhấp chọn dải theo thứ tự hiển thị. Ctrl+A chọn tất cả dòng đang hiển thị, Esc bỏ chọn khi danh sách có tiêu điểm.
+- Dòng được chọn có nền xanh lam và dấu tích, giữ viền và chữ báo lỗi hoặc chờ. Hiện số nhóm đã chọn cùng nút Bật, Tắt, Xóa ngay trên danh sách. Chỉ áp dụng cho các dòng đang chọn và còn hiển thị.
 - Tinh gọn Tin nhắn thành bốn tab A/B/C/D. Mỗi tab chỉ hiện và lưu mẫu của hệ đó. Giữ bản nháp khi đổi tab.
 - Bôi đen chữ hoặc emoji thì hiện ngay ô nhập liên kết cho đúng đoạn đã chọn. Tự bỏ khoảng trắng và ngoặc ngoài khi dán (URL).
 - Bỏ mục Biến khỏi giao diện, giữ dữ liệu mẫu cũ.
