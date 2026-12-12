@@ -2,6 +2,9 @@
 
 ## Kế hoạch bản tiếp theo
 
+- Đặt nút **Xóa** ở mép phải từng dòng trong danh sách nhóm để thao tác ngay tại chỗ.
+- Tô đỏ viền dòng nhóm và thông báo khi có lỗi, kể cả khi nhóm nằm trong lượt tiếp theo. Ưu tiên màu lỗi thay cho màu vàng của hàng đợi.
+
 - Đặt nút xóa dễ tìm ngay trong danh sách nhóm, tài khoản, mẫu tin nhắn và hệ. Thao tác gỡ tài khoản khỏi ứng dụng giữ lại tài khoản Telegram và lịch sử gửi.
 - Thêm nút kiểm tra danh sách nhóm qua Telegram và lọc theo kết quả. Hiện tên, ID nhóm và thời điểm xác minh khi có.
 - Phân biệt nhóm đã xác minh, liên kết sai hoặc hết hạn, liên kết trỏ đến đối tượng khác, nhóm không truy cập được và mục chưa xác minh. Lỗi mạng hoặc FloodWait giữ trạng thái chưa xác minh để kiểm tra lại.
