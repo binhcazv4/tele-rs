@@ -23,9 +23,9 @@ pub enum Task {
     ImportGroups(String),
     ImportGroupsFile(PathBuf),
     JoinGroups,
-    Start,
+    Start(Option<String>),
     Reconcile(i64, i64),
-    Preview,
+    Preview(Option<String>),
     Scan(PathBuf),
     ConfigChanged,
     HistoryExport(PathBuf, Vec<report::Published>),
@@ -44,7 +44,7 @@ pub enum Task {
     PublicationCapture(i64, bool),
     MonitorList,
     ManageDesktop(Vec<i64>, desktop::Operation),
-    Workflow(Option<i64>, Option<core::workflow::Step>),
+    Workflow(Option<i64>, Option<core::workflow::Step>, Option<String>),
     Retry(i64),
     SelectedReport(report::SelectedReport),
 }
@@ -109,7 +109,7 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                         path.display()
                     ))));
                 }
-                let config = Config::load(&root)?;
+                let mut config = Config::load(&root)?;
                 if let Some(Task::HistoryExport(path, rows)) = &task {
                     report::export_publications(path, &config, rows)?;
                     return Ok(Some(Reply::Message("Đã xuất lịch sử CSV".into())));
@@ -172,7 +172,8 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                         core::independent::navigate(&root, &db, &config, *account, link)?;
                         return Ok(Some(Reply::Message("Đã yêu cầu mở bài. Kiểm tra đúng tài khoản và tin nhắn trong Telegram.".into())));
                     }
-                    Some(Task::Preview) => {
+                    Some(Task::Preview(message)) => {
+                        config.posts.message = message.clone();
                         return Ok(Some(Reply::Preview(core::daily::review(&mut db, &config)?)));
                     }
                     Some(Task::ImportGroups(_) | Task::ImportGroupsFile(_)) => {
@@ -254,7 +255,8 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                         core::membership::run(&mut db, worker, || context.request_repaint())?;
                         return Ok(None);
                     }
-                    Some(Task::Start) => {
+                    Some(Task::Start(message)) => {
+                        config.posts.message = message;
                         let run = core::workflow::prepare(&mut db, &config)?;
                         let _ = reply.send(Reply::Started);
                         context.request_repaint();
@@ -262,7 +264,8 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                         let (_, state) = database::plan(&db, run)?;
                         format!("Lượt {run} · {state}")
                     }
-                    Some(Task::Workflow(run, step)) => {
+                    Some(Task::Workflow(run, step, message)) => {
+                        config.posts.message = message;
                         let run = match run {
                             Some(id) => id,
                             None => core::workflow::prepare(&mut db, &config)?,
@@ -307,7 +310,7 @@ pub fn start(root: PathBuf, context: egui::Context) -> (Sender<Task>, Receiver<R
                     Some(
                         Task::Backup(_)
                         | Task::Scan(_)
-                        | Task::Preview
+                        | Task::Preview(_)
                         | Task::ImportGroups(..)
                         | Task::ImportGroupsFile(..)
                         | Task::ConfigChanged

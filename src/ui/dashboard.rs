@@ -55,12 +55,13 @@ impl Dashboard {
         let available = count(
             "SELECT count(*) FROM groups g WHERE g.enabled=1 AND NOT EXISTS(SELECT 1 FROM publish_intents i WHERE i.peer=g.peer AND i.cycle=(SELECT MAX(id) FROM cycles) AND i.state!='cancelled')",
         )?;
-        let posts = count("SELECT count(*) FROM posts")?;
-        let unused = count(
-            "SELECT count(*) FROM posts p WHERE NOT EXISTS(SELECT 1 FROM publish_intents i JOIN post_versions v ON v.id=i.version WHERE v.post=p.id AND i.state!='cancelled')",
+        let posts = count("SELECT count(*) FROM posts WHERE preset!='__direct'")?;
+        let selected_posts: i64 = db.query_row(
+            "SELECT count(*) FROM posts WHERE preset=?",
+            [&cfg.posts.default_preset],
+            |r| r.get(0),
         )?;
-        let selected_posts: i64 = db.query_row("SELECT count(*) FROM posts p WHERE p.preset=? AND NOT EXISTS(SELECT 1 FROM publish_intents i JOIN post_versions v ON v.id=i.version WHERE v.post=p.id AND i.state!='cancelled')", [&cfg.posts.default_preset], |r| r.get(0))?;
-        let presets = count("SELECT count(*) FROM presets")?;
+        let presets = count("SELECT count(*) FROM presets WHERE id!='__direct'")?;
         let saved = count(
             "SELECT count(*) FROM captures WHERE status IN ('verified_manual','verified_desktop')",
         )?;
@@ -90,13 +91,13 @@ impl Dashboard {
             groups,
             done,
             done + available,
-            format!("{done} đã đăng · {available} còn chờ trong vòng"),
+            format!("{done} đã gửi · {available} còn chờ trong vòng"),
         );
         cards[2] = metric(
-            unused,
-            unused,
             posts,
-            format!("{presets} preset · {posts} bài trong kho"),
+            posts,
+            posts,
+            format!("{presets} preset · {posts} tin đã lưu"),
         );
         cards[6] = metric(
             saved,
@@ -129,22 +130,22 @@ impl Dashboard {
         } else if count("SELECT count(*) FROM groups WHERE enabled=1")? == 0 {
             Some((1, "Chưa có nhóm đang bật"))
         } else if eligible == 0 {
-            Some((0, "Chưa có tài khoản đăng bài đang bật và đã đăng nhập"))
+            Some((0, "Chưa có tài khoản gửi đang bật và đã đăng nhập"))
         } else if available == 0 {
-            Some((1, "Các nhóm được phép đã có kết quả trong vòng"))
-        } else if selected_posts == 0 {
-            Some((2, "Preset đã chọn hết bài chưa dùng"))
+            Some((1, "Các nhóm đang bật đã có kết quả trong vòng"))
+        } else if cfg
+            .posts
+            .message
+            .as_ref()
+            .map_or(selected_posts == 0, |text| text.trim().is_empty())
+        {
+            Some((2, "Nhập tin nhắn hoặc chọn mẫu có nội dung"))
         } else {
             None
         };
         let next = scheduler::next(db, cfg, Utc::now())?
             .map(|slot| cfg.local(slot).format("%H:%M · %d/%m/%Y").to_string())
             .unwrap_or_else(|| "Chưa lưu lịch".into());
-        let post_capacity = if cfg.campaign.mode == core::Mode::SamePost && selected_posts > 0 {
-            available
-        } else {
-            selected_posts
-        };
         let cycle = db::current_cycle(db)?;
         let mut upcoming = std::collections::HashMap::new();
         if let Ok(plan) = core::preview_dashboard(db, cfg, Utc::now()) {
@@ -201,10 +202,10 @@ impl Dashboard {
                 "posted"
             } else if running_ids.contains(&g.id) {
                 "running"
-            } else if failed {
-                "error"
             } else if upcoming.contains_key(&g.id) {
                 "next"
+            } else if failed {
+                "error"
             } else {
                 "pending"
             };
@@ -249,9 +250,7 @@ impl Dashboard {
             running,
             paused,
             available,
-            queued: available
-                .min(cfg.campaign.groups_per_run as i64)
-                .min(post_capacity),
+            queued: upcoming.len() as i64,
             last: last
                 .map(|(id, state, _)| format!("Lượt {id} · {}", super::local_state(&state)))
                 .unwrap_or_default(),
@@ -463,13 +462,7 @@ impl App {
                 egui::ScrollArea::vertical()
                     .auto_shrink(false)
                     .show(ui, |ui| {
-                        if pinned {
-                            ui.collapsing("Tùy chọn lượt và điều khiển", |ui| {
-                                self.command_center(ui, true)
-                            });
-                        } else {
-                            self.command_center(ui, false);
-                        }
+                        self.command_center(ui, pinned);
                         self.work_area(ui);
                     });
             });
@@ -478,12 +471,9 @@ impl App {
     fn work_area(&mut self, ui: &mut egui::Ui) {
         bento::frame(false, bento::ACCENT).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.heading(format!("Vòng đăng bài {}", self.metrics.cycle));
+                ui.heading(format!("Vòng gửi {}", self.metrics.cycle));
                 let status = &self.metrics.cards[1];
-                ui.label(format!(
-                    "{}/{} đã đăng",
-                    status.count_of, status.denominator
-                ));
+                ui.label(format!("{}/{} đã gửi", status.count_of, status.denominator));
                 if status.denominator > 0 {
                     ui.add(
                         egui::ProgressBar::new(status.count_of as f32 / status.denominator as f32)
@@ -496,8 +486,8 @@ impl App {
             let filters = [
                 (0, "Tất cả"),
                 (1, "Tiếp theo"),
-                (2, "Chưa đăng"),
-                (3, "Đã đăng"),
+                (2, "Chưa gửi"),
+                (3, "Đã gửi"),
                 (5, "Lỗi"),
                 (4, "Đã tắt"),
             ];
@@ -595,9 +585,9 @@ impl App {
                 for &index in &indices[range] {
                     let row = self.metrics.rows[index].clone();
                     let (label, color) = match row.state {
-                        "next" => ("Lượt tiếp theo", bento::COLORS[4]),
+                        "next" => ("Gửi tin nhắn", bento::COLORS[4]),
                         "running" => ("Đang chạy", bento::COLORS[0]),
-                        "posted" => ("Đã đăng", bento::COLORS[1]),
+                        "posted" => ("Đã gửi", bento::COLORS[1]),
                         "error" => ("Cần xử lý", Color32::LIGHT_RED),
                         "disabled" => ("Đã tắt", Color32::from_gray(100)),
                         _ => ("Chưa đến lượt", bento::MUTED),
@@ -734,14 +724,17 @@ impl App {
             .add_enabled_ui(!self.starting && self.metrics.blocker.is_none(), |ui| {
                 ui.add_sized(
                     [width, self.cfg.ui.start_button_height_logical_px as f32],
-                    button_primary("▶  Bắt đầu"),
+                    button_primary("▶  Gửi"),
                 )
             })
             .inner
             .clicked()
             && self.save_pending()
         {
-            self.starting = self.tx.send(super::Task::Start).is_ok();
+            self.starting = self
+                .tx
+                .send(super::Task::Start(self.cfg.posts.message.clone()))
+                .is_ok();
             self.note = if self.starting {
                 "Đang kiểm tra trước khi chạy…"
             } else {
@@ -756,7 +749,7 @@ impl App {
         bento::frame(false, bento::ACCENT).show(ui, |ui| {
             ui.set_min_width((width - 26.).max(0.));
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Lượt tiếp theo").strong());
+                ui.label(RichText::new("Gửi tin nhắn").strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let status = if self.starting || self.metrics.running {
                         "Đang xử lý…".into()
@@ -768,6 +761,42 @@ impl App {
                     ui.label(RichText::new(status).small().color(bento::ACCENT));
                 });
             });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Mẫu");
+                self.message_picker(ui);
+                ui.label("Tự chọn tài khoản và nhóm chưa gửi");
+                if let Some(content) = self
+                    .cfg
+                    .posts
+                    .message
+                    .as_ref()
+                    .filter(|text| !text.trim().is_empty())
+                    && ui.small_button("Lưu làm mẫu").clicked()
+                {
+                    let post = core::PostData {
+                        content: content.clone(),
+                        preset: "plain".into(),
+                        ..Default::default()
+                    };
+                    let result = core::render("{{content}}", &post)
+                        .and_then(|_| db::save_post(&mut self.db, None, &post));
+                    self.outcome(result, "Đã lưu mẫu tin nhắn");
+                }
+            });
+            let mut draft = self.cfg.posts.message.clone().unwrap_or_default();
+            if ui
+                .add(
+                    egui::TextEdit::multiline(&mut draft)
+                        .desired_rows(2)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("Nhập tin nhắn trực tiếp hoặc chọn mẫu ở trên…"),
+                )
+                .changed()
+            {
+                self.cfg.posts.message = Some(draft);
+                self.review = None;
+                self.refreshed = None;
+            }
             ui.horizontal_wrapped(|ui| {
                 let slot = if ui.available_width() >= 455. && !self.metrics.running {
                     ((ui.available_width() - 3. * ui.spacing().item_spacing.x) / 4.).floor()
@@ -815,17 +844,6 @@ impl App {
                 }
             }
             ui.horizontal_wrapped(|ui| {
-                let mode = if self.cfg.campaign.mode == core::Mode::SamePost {
-                    "Cùng bài"
-                } else {
-                    "Bài khác nhau"
-                };
-                if ui
-                    .small_button(format!("{} · {mode}", self.cfg.posts.default_preset))
-                    .clicked()
-                {
-                    self.select(3);
-                }
                 if !self.metrics.last.is_empty() {
                     ui.label(
                         RichText::new(&self.metrics.last)
@@ -884,6 +902,7 @@ impl App {
                                         .send(super::Task::Workflow(
                                             None,
                                             Some(core::workflow::Step::Prepare),
+                                            self.cfg.posts.message.clone(),
                                         ))
                                         .is_ok();
                                 }
@@ -895,8 +914,10 @@ impl App {
                                     .clicked()
                                     && self.save_pending()
                                 {
-                                    self.starting =
-                                        self.tx.send(super::Task::Workflow(run, None)).is_ok();
+                                    self.starting = self
+                                        .tx
+                                        .send(super::Task::Workflow(run, None, None))
+                                        .is_ok();
                                 }
                             });
                             for state in &states {
@@ -941,7 +962,11 @@ impl App {
                                     {
                                         self.starting = self
                                             .tx
-                                            .send(super::Task::Workflow(run, Some(state.step)))
+                                            .send(super::Task::Workflow(
+                                                run,
+                                                Some(state.step),
+                                                self.cfg.posts.message.clone(),
+                                            ))
                                             .is_ok();
                                     }
                                 });

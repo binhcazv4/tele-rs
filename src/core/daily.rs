@@ -17,7 +17,11 @@ pub fn review(db: &mut Connection, config: &Config) -> Result<Review> {
     let tx = db.transaction()?;
     Ok(Review {
         plan: core::preview_daily(&tx, config, Utc::now())?,
-        preset: config.posts.default_preset.clone(),
+        preset: if config.posts.message.is_some() {
+            "Nhập trực tiếp".into()
+        } else {
+            config.posts.default_preset.clone()
+        },
         limit: config.campaign.groups_per_run,
     })
 }

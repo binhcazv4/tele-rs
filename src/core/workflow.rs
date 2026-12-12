@@ -46,7 +46,7 @@ impl Step {
     pub fn label(self) -> &'static str {
         match self {
             Self::Prepare => "Chuẩn bị",
-            Self::Publish => "Đăng bài",
+            Self::Publish => "Gửi tin nhắn",
             Self::Windows => "Cửa sổ Telegram",
             Self::Capture => "Chụp ảnh",
             Self::Compose => "Ghép ảnh",
@@ -235,7 +235,7 @@ fn perform(
                     "Cần đối soát tin Telegram trước khi gửi tiếp".into(),
                 ))
             } else {
-                Ok(("failed", format!("Đăng bài: {result}")))
+                Ok(("failed", format!("Gửi tin nhắn: {result}")))
             }
         }
         Step::Windows => {

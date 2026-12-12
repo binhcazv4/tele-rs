@@ -126,11 +126,27 @@ fn preview_for(
         entries: vec![],
         excluded: vec![],
     };
-    let mut stmt=db.prepare("SELECT v.id,v.data,presets.body FROM posts p
+    let mut stmt = db.prepare(
+        "SELECT v.id,v.data,presets.body FROM posts p
         JOIN post_versions v ON v.id=(SELECT MAX(id) FROM post_versions WHERE post=p.id)
-        JOIN presets ON presets.id=p.preset WHERE (?1 IS NULL OR p.preset=?1) AND NOT EXISTS (SELECT 1 FROM publish_intents i JOIN post_versions used ON used.id=i.version WHERE used.post=p.id AND i.state!='cancelled') ORDER BY p.id")?;
+        JOIN presets ON presets.id=p.preset
+        WHERE (?1 IS NULL OR p.preset=?1) AND p.preset!='__direct'
+        ORDER BY (SELECT MAX(i.id) FROM publish_intents i JOIN post_versions old ON old.id=i.version
+                  WHERE old.post=p.id AND i.state='confirmed'),p.id",
+    )?;
     let mut posts = stmt.query([preset])?;
-    let mut next = None;
+    let direct = config.posts.message.as_ref();
+    let mut next = if let Some(content) = direct {
+        let post = PostData {
+            content: content.clone(),
+            preset: "__direct".into(),
+            ..Default::default()
+        };
+        let rendered = render("{{content}}", &post)?;
+        Some((0_i64, post, rendered, Vec::new()))
+    } else {
+        None
+    };
     let publishers = publishers(db)?;
     for group in db::groups(db)? {
         let excluded = if !group.enabled {
@@ -166,11 +182,21 @@ fn preview_for(
             )
             .optional()?
             .unwrap_or(0);
-        if next.is_none() || config.campaign.mode == Mode::DifferentPostPerGroup {
-            let Some(row) = posts.next()? else {
+        if next.is_none()
+            || (direct.is_none() && config.campaign.mode == Mode::DifferentPostPerGroup)
+        {
+            let row = match posts.next()? {
+                Some(row) => Some(row),
+                None => {
+                    drop(posts);
+                    posts = stmt.query([preset])?;
+                    posts.next()?
+                }
+            };
+            let Some(row) = row else {
                 result.excluded.push((
                     super::group_label(&group.input, &group.title),
-                    "Hết bài chưa sử dụng".into(),
+                    "Chọn mẫu hoặc nhập tin nhắn".into(),
                 ));
                 continue;
             };
@@ -193,7 +219,11 @@ fn preview_for(
             permission,
             scope: "Tài khoản và nhóm đang bật".into(),
             version: *version,
-            post: post.title.clone(),
+            post: if post.title.is_empty() {
+                rendered.text.chars().take(48).collect()
+            } else {
+                post.title.clone()
+            },
             preset: post.preset.clone(),
             rendered: rendered.clone(),
             hashes: hashes.clone(),
@@ -392,12 +422,6 @@ fn execute(
             tx.commit()?;
             incomplete = true;
             continue;
-        }
-        let used:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM publish_intents i JOIN post_versions original ON original.id=i.version
-            WHERE original.post=(SELECT post FROM post_versions WHERE id=?) AND i.run!=? AND i.state!='cancelled')",
-            params![entry.version,run],|r|r.get(0))?;
-        if used {
-            return Ok("blocked");
         }
         tx.execute("INSERT INTO publish_intents(run,cycle,peer,version,state) VALUES (?,?,?,?,'sending')
             ON CONFLICT(cycle,peer) DO UPDATE SET run=excluded.run,version=excluded.version,state='sending' WHERE state='cancelled' OR (publish_intents.run=excluded.run AND state='failed')",

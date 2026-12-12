@@ -430,7 +430,7 @@ impl App {
         self.select(5);
         self.review = None;
         if self.save_pending() {
-            self.task(Task::Preview);
+            self.task(Task::Preview(self.cfg.posts.message.clone()));
         }
     }
     fn reload(&mut self) {
@@ -886,7 +886,7 @@ impl App {
     }
 
     fn accounts(&mut self, ui: &mut egui::Ui) {
-        components::heading(ui, "Profile đăng bài");
+        components::heading(ui, "Tài khoản gửi");
         if components::path(ui, &mut self.profiles_dir, "Thư mục cha chứa profile") {
             self.pick(Pick::Profiles, ui.ctx());
         }
@@ -1180,27 +1180,25 @@ impl App {
         }
     }
     fn posts(&mut self, ui: &mut egui::Ui) {
-        components::heading(ui, "Bản nháp và bài đã lưu");
-        components::input(ui, &mut self.post_search, "Tìm bài theo tiêu đề");
+        components::heading(ui, "Tin nhắn đã lưu");
+        components::input(ui, &mut self.post_search, "Tìm nội dung");
         let term = self.post_search.to_lowercase();
         let posts = db::posts(&self.db)
             .unwrap_or_default()
             .into_iter()
-            .filter(|(_, p, _)| p.title.to_lowercase().contains(&term))
+            .filter(|(_, p, _)| {
+                p.content.to_lowercase().contains(&term) || p.title.to_lowercase().contains(&term)
+            })
             .collect::<Vec<_>>();
         egui::ScrollArea::vertical()
             .id_salt("posts-list")
             .max_height(128.)
             .show_rows(ui, 28., posts.len(), |ui, range| {
-                for (id, post, unused) in &posts[range] {
+                for (id, post, _) in &posts[range] {
                     if ui
                         .selectable_label(
                             self.post_id == Some(*id),
-                            format!(
-                                "{} · {}",
-                                post.title,
-                                if *unused { "Chưa dùng" } else { "Đã dùng" }
-                            ),
+                            post.content.chars().take(64).collect::<String>(),
                         )
                         .clicked()
                     {
@@ -1212,25 +1210,23 @@ impl App {
                 }
             });
         ui.horizontal(|ui| {
-            if ui.button("Bài mới").clicked() {
+            if ui.button("Tin mới").clicked() {
                 self.new_post();
             }
             if ui
-                .add_enabled(!self.post.title.is_empty(), egui::Button::new("Nhân bản"))
+                .add_enabled(!self.post.content.is_empty(), egui::Button::new("Nhân bản"))
                 .clicked()
             {
                 self.post_id = None;
-                self.post.title.push_str(" (bản sao)");
             }
         });
-        components::heading(ui, "Soạn bài");
-        components::input(ui, &mut self.post.title, "Tiêu đề");
+        components::heading(ui, "Soạn tin nhắn");
         if self.post.preset.is_empty() {
-            self.post.preset = self.cfg.posts.default_preset.clone();
+            self.post.preset = "plain".into();
         }
         let presets = self
             .db
-            .prepare("SELECT id,title,body FROM presets ORDER BY id")
+            .prepare("SELECT id,title,body FROM presets WHERE id!='__direct' ORDER BY id")
             .and_then(|mut q| {
                 q.query_map([], |r| {
                     Ok((
@@ -1451,12 +1447,12 @@ impl App {
         if ui
             .add_enabled(
                 preview.is_some_and(|item| item.is_ok()),
-                button_primary("Lưu phiên bản"),
+                button_primary("Lưu tin nhắn"),
             )
             .clicked()
         {
             let result = db::save_post(&mut self.db, self.post_id, &self.post);
-            if let Some(id) = self.outcome(result, "Đã lưu bài") {
+            if let Some(id) = self.outcome(result, "Đã lưu tin nhắn") {
                 self.post_id = Some(id);
             }
         }
@@ -1472,7 +1468,7 @@ impl App {
                 if ui.small_button(title).clicked(){self.preset_id=id.clone();self.preset_title=title.clone();self.preset_body=body.clone();}
             }
             components::input(ui,&mut self.preset_id,"Mã preset");
-            components::input(ui,&mut self.preset_title,"Tiêu đề preset");
+            components::input(ui,&mut self.preset_title,"Tên mẫu");
             ui.add(egui::TextEdit::multiline(&mut self.preset_body).desired_width(f32::INFINITY).hint_text("Mẫu preset"));
             if ui.add_enabled(!self.preset_id.trim().is_empty()&&!self.preset_body.trim().is_empty(),egui::Button::new("Lưu preset")).clicked(){
                 self.outcome(self.db.execute("INSERT INTO presets VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,body=excluded.body",params![self.preset_id,self.preset_title,self.preset_body]).map_err(Into::into),"Đã lưu preset");
@@ -1488,7 +1484,7 @@ impl App {
                     for post in &posts{db::save_post(&mut self.db,None,post)?;}
                     Ok(posts.len())
                 })();
-                self.outcome(result,"Đã nhập kho bài");
+                self.outcome(result,"Đã nhập tin nhắn");
             }
             ui.add(egui::TextEdit::multiline(&mut self.variables).desired_width(f32::INFINITY).hint_text("Biến JSON"));
             ui.horizontal(|ui|{
@@ -1500,6 +1496,67 @@ impl App {
             });
         });
     }
+    fn message_picker(&mut self, ui: &mut egui::Ui) {
+        let presets = self
+            .db
+            .prepare("SELECT id,title FROM presets WHERE id!='__direct' ORDER BY title")
+            .and_then(|mut q| {
+                q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .unwrap_or_default();
+        egui::ComboBox::from_id_salt("daily-preset")
+            .selected_text(if self.cfg.posts.message.is_some() {
+                "Nhập trực tiếp"
+            } else {
+                presets
+                    .iter()
+                    .find(|p| p.0 == self.cfg.posts.default_preset)
+                    .map_or(self.cfg.posts.default_preset.as_str(), |p| p.1.as_str())
+            })
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(self.cfg.posts.message.is_some(), "Nhập trực tiếp")
+                    .clicked()
+                {
+                    self.cfg.posts.message.get_or_insert_with(String::new);
+                    self.refreshed = None;
+                }
+                for (id, post, _) in db::posts(&self.db).unwrap_or_default().into_iter().rev() {
+                    if post.preset == "plain"
+                        && post.media.is_empty()
+                        && !post.formatting
+                        && post.variables.is_empty()
+                    {
+                        let label = post.content.chars().take(60).collect::<String>();
+                        if ui
+                            .push_id(id, |ui| ui.selectable_label(false, label))
+                            .inner
+                            .clicked()
+                        {
+                            self.cfg.posts.message = Some(post.content);
+                            self.review = None;
+                            self.refreshed = None;
+                        }
+                    }
+                }
+                ui.separator();
+                for (id, title) in presets {
+                    if ui
+                        .selectable_label(
+                            self.cfg.posts.message.is_none() && self.cfg.posts.default_preset == id,
+                            title,
+                        )
+                        .clicked()
+                    {
+                        self.cfg.posts.default_preset = id;
+                        self.cfg.posts.message = None;
+                        self.review = None;
+                        self.refreshed = None;
+                    }
+                }
+            });
+    }
     fn allocation(&mut self, ui: &mut egui::Ui) {
         components::heading(ui, "Nhóm mỗi lượt");
         components::stepper(ui, &mut self.cfg.campaign.groups_per_run, 1, 10_000);
@@ -1507,30 +1564,11 @@ impl App {
             ui,
             &mut self.cfg.campaign.mode,
             &[
-                (core::Mode::DifferentPostPerGroup, "Mỗi nhóm một bài"),
-                (core::Mode::SamePost, "Dùng chung bài"),
+                (core::Mode::DifferentPostPerGroup, "Luân phiên tin"),
+                (core::Mode::SamePost, "Cùng tin"),
             ],
         );
-        let presets = self
-            .db
-            .prepare("SELECT id,title FROM presets ORDER BY title")
-            .and_then(|mut q| {
-                q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-                    .collect::<rusqlite::Result<Vec<_>>>()
-            })
-            .unwrap_or_default();
-        egui::ComboBox::from_id_salt("daily-preset")
-            .selected_text(
-                presets
-                    .iter()
-                    .find(|p| p.0 == self.cfg.posts.default_preset)
-                    .map_or(self.cfg.posts.default_preset.as_str(), |p| p.1.as_str()),
-            )
-            .show_ui(ui, |ui| {
-                for (id, title) in presets {
-                    ui.selectable_value(&mut self.cfg.posts.default_preset, id, title);
-                }
-            });
+        self.message_picker(ui);
         if ui.button("Xem trước phân bổ").clicked() {
             self.preview();
         }
@@ -2078,7 +2116,7 @@ impl App {
     fn new_post(&mut self) {
         self.post_id = None;
         self.post = PostData {
-            preset: self.cfg.posts.default_preset.clone(),
+            preset: "plain".into(),
             ..Default::default()
         };
         self.variables = "{}".into();
@@ -2165,7 +2203,7 @@ impl App {
         let filter = ui.add(
             egui::TextEdit::singleline(&mut self.log_search)
                 .desired_width(f32::INFINITY)
-                .hint_text("Tìm theo tiêu đề, nhóm hoặc ID"),
+                .hint_text("Tìm theo nội dung, nhóm hoặc ID"),
         );
         if filter.changed() {
             self.selected_report = None;
@@ -2319,15 +2357,15 @@ impl App {
         const ACTIONS: &[&str] = &[
             "Tài khoản và API",
             "Tìm nhóm",
-            "Kho bài",
+            "Tin nhắn",
             "Phân bổ",
             "Lịch chạy",
-            "Đăng bài",
+            "Gửi tin nhắn",
             "Thư viện ảnh",
             "Gửi báo cáo",
-            "Lịch sử bài đăng",
+            "Lịch sử gửi tin",
             "Quét profile",
-            "Tạo bài mới",
+            "Soạn tin nhắn",
             "Xem trước lượt",
             "Thiết lập lượt mặc định",
             "Mở config",

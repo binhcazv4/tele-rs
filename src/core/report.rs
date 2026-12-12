@@ -514,7 +514,7 @@ pub struct Published {
 }
 
 const PUBLICATIONS: &str = "SELECT r.intent,r.sent,
-    coalesce(json_extract(v.data,'$.title'),'Bài đã đăng'),
+    coalesce(nullif(json_extract(v.data,'$.title'),''),substr(json_extract(v.data,'$.content'),1,80),'Tin nhắn'),
     coalesce((SELECT json_extract(entry.value,'$.group') FROM json_each(b.plan,'$.entries') entry
                 WHERE json_extract(entry.value,'$.peer')=i.peer LIMIT 1),g.title,''),
     r.link,i.run,coalesce(c.path,''),coalesce(g.input,''),i.peer,

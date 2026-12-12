@@ -8,7 +8,7 @@ pub const CARD: Color32 = Color32::from_gray(16);
 pub const MODULES: [(&str, &str); 9] = [
     ("accounts", "Tài khoản"),
     ("groups", "Nhóm"),
-    ("posts", "Kho bài"),
+    ("posts", "Tin nhắn"),
     ("allocation", "Thiết lập lượt"),
     ("schedule", "Lịch chạy"),
     ("preview", "Xem trước lượt"),

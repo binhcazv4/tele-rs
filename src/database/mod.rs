@@ -183,8 +183,12 @@ pub fn delete_group(db: &mut Connection, group: i64) -> Result<()> {
     Ok(())
 }
 pub fn save_post(db: &mut Connection, id: Option<i64>, post: &PostData) -> Result<i64> {
-    if post.title.trim().is_empty() {
-        return Err("Cần tiêu đề bài".into());
+    if post.content.trim().is_empty()
+        && post.media.is_empty()
+        && post.title.trim().is_empty()
+        && post.variables.is_empty()
+    {
+        return Err("Nhập tin nhắn hoặc chọn tệp".into());
     }
     let tx = db.transaction_with_behavior(Immediate)?;
     let id = if let Some(id) = id {
@@ -211,7 +215,7 @@ pub fn save_post(db: &mut Connection, id: Option<i64>, post: &PostData) -> Resul
     Ok(id)
 }
 pub fn posts(db: &Connection) -> Result<Vec<(i64, PostData, bool)>> {
-    let mut stmt = db.prepare("SELECT p.id,v.data,NOT EXISTS(SELECT 1 FROM publish_intents i JOIN post_versions old ON old.id=i.version WHERE old.post=p.id AND i.state!='cancelled') FROM posts p JOIN post_versions v ON v.id=(SELECT MAX(id) FROM post_versions WHERE post=p.id) ORDER BY p.id")?;
+    let mut stmt = db.prepare("SELECT p.id,v.data,NOT EXISTS(SELECT 1 FROM publish_intents i JOIN post_versions old ON old.id=i.version WHERE old.post=p.id AND i.state!='cancelled') FROM posts p JOIN post_versions v ON v.id=(SELECT MAX(id) FROM post_versions WHERE post=p.id) WHERE p.preset!='__direct' ORDER BY p.id")?;
     let mut rows = stmt.query([])?;
     let mut result = Vec::new();
     while let Some(row) = rows.next()? {
@@ -228,6 +232,27 @@ pub fn save_plan(db: &Connection, plan: &Plan) -> Result<i64> {
         return Err("Không có đích đủ điều kiện".into());
     }
     let mut plan = plan.clone();
+    if plan.entries[0].version == 0 {
+        let message = &plan.entries[0].rendered.text;
+        db.execute(
+            "INSERT OR IGNORE INTO presets VALUES ('__direct','Nhập trực tiếp','{{content}}')",
+            [],
+        )?;
+        db.execute("INSERT INTO posts(title,preset) VALUES ('','__direct')", [])?;
+        let post = PostData {
+            content: message.clone(),
+            preset: "__direct".into(),
+            ..Default::default()
+        };
+        db.execute(
+            "INSERT INTO post_versions(post,data) VALUES (?,?)",
+            params![db.last_insert_rowid(), serde_json::to_string(&post)?],
+        )?;
+        let version = db.last_insert_rowid();
+        for entry in &mut plan.entries {
+            entry.version = version;
+        }
+    }
     for entry in &mut plan.entries {
         if entry.permission == 0 {
             let group = entry.group_id.ok_or("Thiếu nhóm trong lượt")?;

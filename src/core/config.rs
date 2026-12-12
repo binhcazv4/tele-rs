@@ -92,6 +92,8 @@ pub enum Mode {
 #[serde(deny_unknown_fields)]
 pub struct Posts {
     pub default_preset: String,
+    #[serde(skip)]
+    pub message: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

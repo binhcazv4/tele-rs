@@ -1,5 +1,12 @@
 # BG_PR3A
 
+## Gửi tin nhắn
+
+Nhập nội dung ngay trên màn hình chính hoặc chọn mẫu có sẵn, chỉnh số nhóm nếu cần rồi bấm **Gửi**. Có thể lưu nội dung bằng **Lưu làm mẫu**. Tin nhập trực tiếp chỉ dùng cho lượt thủ công, không thay đổi lịch gửi.
+
+App tự chọn tài khoản gửi đang bật đã đăng nhập, bỏ qua tài khoản báo cáo và nhóm đã nhận trong vòng. Khi đến lượt, app kiểm tra thành viên và tham gia nếu cần. Một tin dùng được cho nhiều lượt. Chế độ luân phiên quay lại đầu danh sách khi hết mẫu. Telegram có thể yêu cầu chờ hoặc duyệt thành viên.
+
+
 Ứng dụng Rust/egui quản lý lịch đăng nội dung được phép trong các nhóm Telegram. GUI và CLI dùng chung SQLite, cấu hình và worker Telethon. Workflow cố định đi từ tài khoản, nhóm và kho bài qua phân bổ, lịch, đăng bài, chụp ảnh và gửi báo cáo.
 
 ## Cài đặt
@@ -58,8 +65,8 @@ Chỉ định executable của virtualenv qua `BG_PR3A_PYTHON` nếu chạy từ
    ```
 
    Biến tích hợp gồm `{{title}}` và `{{content}}`. Chọn media qua trình chọn tệp, kéo thả hoặc dán ảnh từ clipboard. App kiểm tra lại fingerprint của media trước khi gửi.
-4. Chọn preset, số nhóm tối đa và chế độ bài. **Xem trước** hiển thị dự kiến. **Bắt đầu** tự phân công tài khoản đang bật và đã đăng nhập. Đến lượt mỗi nhóm đang bật, công cụ kiểm tra thành viên, thử tham gia nếu cần rồi gửi nếu Telegram cho phép.
-5. Nếu Telegram báo FloodWait, công cụ ghi thời điểm hết hạn chờ và không đổi tài khoản. Trạng thái `uncertain` cho biết có thể Telegram đã nhận yêu cầu; công cụ giữ nguyên hàng đợi và không tự gửi lại. Với bài văn bản, mở **Lịch sử → Cần đối soát** và nhập ID của tin để kiểm tra tác giả, nội dung và thời điểm với Telegram. Bài có media vẫn giữ trạng thái cần đối soát. Bài đã dùng hoặc đang giữ để đối soát không quay lại kho chưa dùng.
+4. Chọn preset, số nhóm tối đa và chế độ bài. **Xem trước** hiển thị dự kiến. **Gửi** tự phân công tài khoản đang bật và đã đăng nhập. Đến lượt mỗi nhóm đang bật, công cụ kiểm tra thành viên, thử tham gia nếu cần rồi gửi nếu Telegram cho phép.
+5. Nếu Telegram báo FloodWait, công cụ ghi thời điểm hết hạn chờ và không đổi tài khoản. Trạng thái `uncertain` cho biết có thể Telegram đã nhận yêu cầu; công cụ giữ nguyên hàng đợi và không tự gửi lại. Với bài văn bản, mở **Lịch sử → Cần đối soát** và nhập ID của tin để kiểm tra tác giả, nội dung và thời điểm với Telegram. Bài có media vẫn giữ trạng thái cần đối soát. Nhóm đang chờ đối soát được giữ lại để tránh gửi trùng.
 6. Mục **Lịch chạy** hỗ trợ lịch theo múi giờ IANA, một lần, hằng ngày hoặc theo thứ ISO, với nhiều khung giờ. Bấm **Lưu lịch**. Mỗi lượt theo lịch dùng tài khoản, nhóm đang bật và preset hiện tại. GUI kiểm tra lịch khi mở. Bật `worker.background_enabled` và chạy `bg_pr3a daemon` nếu muốn chạy nền riêng. Tùy chọn **Chạy bù** chọn khung gần nhất.
 
 Dashboard có hai thẻ Tài khoản và Nhóm, ba thẻ Kho bài, Chụp ảnh và Báo cáo, thanh Lịch chạy và Command Center. Chọn thẻ để mở Inspector bên phải. Kéo mép trái của Inspector để thay đổi chiều rộng. Bộ lọc nhóm và mục Inspector cuối cùng được lưu.
@@ -136,7 +143,7 @@ Mục **Bố cục cửa sổ** trong Inspector tài khoản cho phép chọn pr
 
 ## Nhập, tham gia và đăng bài
 
-**Dán danh sách**, **Nhập TXT** và thanh nhập nhóm chỉ lưu liên kết. **Tham gia nhóm** dùng một tài khoản đăng bài sẵn sàng cho mỗi nhóm đang bật. **Bắt đầu** thực hiện việc tham gia khi đến lượt. Với link mời cần quản trị viên duyệt, app ghi trạng thái chờ.
+**Dán danh sách**, **Nhập TXT** và thanh nhập nhóm chỉ lưu liên kết. **Tham gia nhóm** dùng một tài khoản đăng bài sẵn sàng cho mỗi nhóm đang bật. **Gửi** thực hiện việc tham gia khi đến lượt. Với link mời cần quản trị viên duyệt, app ghi trạng thái chờ.
 
 V2.3.3 cần cập nhật cả binary và `worker/telegram_worker.py`. Giữ Python runtime, vendor và dữ liệu hiện có. Khi mở dữ liệu v2.3.2, ứng dụng tạo `state-before-schema-7-v6.db`. Để quay lại, đóng app, lưu bản sao dữ liệu mới và khôi phục binary, worker cũ cùng bản SQLite v6. Các tác vụ thành viên cũ được lưu dưới trạng thái đã đóng. Thời hạn FloodWait tiếp tục có hiệu lực.
 
