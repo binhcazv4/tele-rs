@@ -2,6 +2,8 @@
 
 ## Kế hoạch bản tiếp theo
 
+- Khi Telegram xác nhận liên kết sai hoặc trỏ tới người dùng hay bot, tự tắt nhóm, tô đỏ và lưu lý do. Giữ nguyên tài khoản, hệ và nội dung đã phân công, tự gửi bù ngay trong lượt sang nhóm đang bật tiếp theo chưa nhận trong vòng và chưa được phân cho vị trí khác.
+- Nếu nhóm thay thế cũng sai, tiếp tục đến khi đủ số nhóm hoặc hết đích hợp lệ. Ghi nhận từng lần thay thế để tránh gửi trùng sau khi khởi động lại. Lỗi mạng, FloodWait, chờ duyệt và kết quả gửi chưa rõ không kích hoạt tự tắt hay gửi bù.
 - Đặt nút **Xóa** ở mép phải từng dòng trong danh sách nhóm để thao tác ngay tại chỗ.
 - Tô đỏ viền dòng nhóm và thông báo khi có lỗi, kể cả khi nhóm nằm trong lượt tiếp theo. Ưu tiên màu lỗi thay cho màu vàng của hàng đợi.
 
