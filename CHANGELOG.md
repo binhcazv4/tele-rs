@@ -1,5 +1,11 @@
 # Nhật ký thay đổi BG_PR3A
 
+## Kế hoạch bản tiếp theo
+
+- Cho phép tạo thêm hệ mẫu tùy ý và lưu trọng số từng hệ. Giữ mẫu A/B hiện có với trọng số mặc định 2 và 3.
+- Tự phân bổ lại tài khoản gửi đang bật và đã đăng nhập khi thêm, bớt tài khoản hoặc thay đổi hệ. Ví dụ với trọng số A/B/C là 2/2/1, phân 10 tài khoản thành 4/4/2.
+- Xoay hệ công bằng theo ngày và xoay mẫu độc lập trong từng hệ. Khi phải làm tròn, luân phiên phần dư để tỷ lệ dài hạn bám sát trọng số.
+
 ## 2.3.3
 
 - Bỏ cấp quyền từng cặp và duyệt phạm vi lịch trong app. Bắt đầu tự phân công tài khoản đang bật đã đăng nhập và dùng các nhóm đang bật.
