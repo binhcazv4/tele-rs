@@ -17,6 +17,8 @@ groups_per_run = 5
 mode = "different_post_per_group"
 
 [posts]
+# Bật sau khi đã lưu mẫu cho cả hai hệ.
+daily_ab = false
 default_preset = "announcement"
 
 [schedule]

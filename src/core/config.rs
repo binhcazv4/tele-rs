@@ -92,6 +92,8 @@ pub enum Mode {
 #[serde(deny_unknown_fields)]
 pub struct Posts {
     pub default_preset: String,
+    #[serde(default)]
+    pub daily_ab: bool,
     #[serde(skip)]
     pub message: Option<String>,
 }

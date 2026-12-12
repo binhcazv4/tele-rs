@@ -19,6 +19,8 @@ pub fn review(db: &mut Connection, config: &Config) -> Result<Review> {
         plan: core::preview_daily(&tx, config, Utc::now())?,
         preset: if config.posts.message.is_some() {
             "Nhập trực tiếp".into()
+        } else if config.posts.daily_ab {
+            "Xoay A/B".into()
         } else {
             config.posts.default_preset.clone()
         },

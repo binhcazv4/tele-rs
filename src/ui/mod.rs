@@ -110,6 +110,7 @@ struct App {
     group_notes: String,
     groups_marked: std::collections::BTreeSet<i64>,
     delete: bool,
+    quick_pool: Option<core::MessagePool>,
     post_id: Option<i64>,
     post: PostData,
     variables: String,
@@ -315,6 +316,7 @@ impl App {
             group_notes: String::new(),
             groups_marked: Default::default(),
             delete: false,
+            quick_pool: None,
             post_id: None,
             draft_snapshot: serde_json::to_string(&draft).unwrap_or_default(),
             composer: Default::default(),
@@ -1224,7 +1226,11 @@ impl App {
                     if ui
                         .selectable_label(
                             self.post_id == Some(*id),
-                            post.content.chars().take(64).collect::<String>(),
+                            format!(
+                                "{}  {}",
+                                post.pool.map_or("—", core::MessagePool::label),
+                                post.content.chars().take(64).collect::<String>()
+                            ),
                         )
                         .clicked()
                     {
@@ -1247,6 +1253,7 @@ impl App {
             }
         });
         components::heading(ui, "Soạn tin nhắn");
+        Self::pool_picker(ui, &mut self.post.pool);
         if self.post.preset.is_empty() {
             self.post.preset = "plain".into();
         }
@@ -1484,6 +1491,13 @@ impl App {
             });
         });
     }
+    fn pool_picker(ui: &mut egui::Ui, pool: &mut Option<core::MessagePool>) {
+        ui.horizontal(|ui| {
+            ui.selectable_value(pool, None, "Chung");
+            ui.selectable_value(pool, Some(core::MessagePool::A), "Hệ A");
+            ui.selectable_value(pool, Some(core::MessagePool::B), "Hệ B");
+        });
+    }
     fn message_picker(&mut self, ui: &mut egui::Ui) {
         let presets = self
             .db
@@ -1496,6 +1510,8 @@ impl App {
         egui::ComboBox::from_id_salt("daily-preset")
             .selected_text(if self.cfg.posts.message.is_some() {
                 "Nhập trực tiếp"
+            } else if self.cfg.posts.daily_ab {
+                "Xoay A/B"
             } else {
                 presets
                     .iter()
@@ -1503,6 +1519,18 @@ impl App {
                     .map_or(self.cfg.posts.default_preset.as_str(), |p| p.1.as_str())
             })
             .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(
+                        self.cfg.posts.daily_ab && self.cfg.posts.message.is_none(),
+                        "Xoay A/B mỗi ngày",
+                    )
+                    .clicked()
+                {
+                    self.cfg.posts.daily_ab = true;
+                    self.cfg.posts.message = None;
+                    self.review = None;
+                    self.refreshed = None;
+                }
                 if ui
                     .selectable_label(self.cfg.posts.message.is_some(), "Nhập trực tiếp")
                     .clicked()
@@ -1529,11 +1557,14 @@ impl App {
                 for (id, title) in presets {
                     if ui
                         .selectable_label(
-                            self.cfg.posts.message.is_none() && self.cfg.posts.default_preset == id,
+                            !self.cfg.posts.daily_ab
+                                && self.cfg.posts.message.is_none()
+                                && self.cfg.posts.default_preset == id,
                             title,
                         )
                         .clicked()
                     {
+                        self.cfg.posts.daily_ab = false;
                         self.cfg.posts.default_preset = id;
                         self.cfg.posts.message = None;
                         self.review = None;
@@ -1700,19 +1731,25 @@ impl App {
                 self.cfg.local(plan.created).format("%d/%m %H:%M")
             ));
             for entry in &plan.entries {
-                ui.collapsing(format!("{} · {}", entry.group, entry.account_title), |ui| {
-                    ui.label(format!(
+                ui.collapsing(
+                    format!(
                         "{} · {} · {}",
-                        entry.peer, entry.preset, entry.scope
-                    ));
-                    components::message(ui, &entry.rendered.html);
-                    for (label, url) in &entry.rendered.links {
-                        ui.hyperlink_to(label, url);
-                    }
-                    for file in &entry.rendered.media {
-                        ui.label(file);
-                    }
-                });
+                        entry.group, entry.account_title, entry.preset
+                    ),
+                    |ui| {
+                        ui.label(format!(
+                            "{} · {} · {}",
+                            entry.peer, entry.preset, entry.scope
+                        ));
+                        components::message(ui, &entry.rendered.html);
+                        for (label, url) in &entry.rendered.links {
+                            ui.hyperlink_to(label, url);
+                        }
+                        for file in &entry.rendered.media {
+                            ui.label(file);
+                        }
+                    },
+                );
             }
             ui.collapsing("Đích bị loại", |ui| {
                 for (group, why) in &plan.excluded {

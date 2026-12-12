@@ -912,3 +912,70 @@ fn old_membership_snapshot_is_archived_without_granting_or_resetting_limits() ->
     );
     Ok(())
 }
+
+#[test]
+fn daily_ab_rotates_accounts_and_templates_without_consuming_preview() -> Result<()> {
+    use core::MessagePool::{A, B};
+    let root = tempfile::tempdir()?;
+    let mut db = fixture(root.path())?;
+    let mut cfg = Config::load(root.path())?;
+    cfg.posts.daily_ab = true;
+    cfg.campaign.groups_per_run = 5;
+    for id in 32..=35 {
+        db.execute(
+            "INSERT INTO accounts(id,source,title,username) VALUES (?1,?1,?1,'')",
+            [id],
+        )?;
+        db.execute(
+            "INSERT INTO groups(input,title,membership) VALUES (?1,?1,'unverified')",
+            [format!("https://t.me/group{id}")],
+        )?;
+    }
+    assert!(core::preview_daily(&db, &cfg, Utc::now()).is_err());
+    for pool in [A, B] {
+        for n in 1..=4 {
+            db::save_post(
+                &mut db,
+                None,
+                &PostData {
+                    pool: Some(pool),
+                    preset: "plain".into(),
+                    content: format!("{} {n}", pool.label()),
+                    ..Default::default()
+                },
+            )?;
+        }
+    }
+    let mut counts = std::collections::BTreeMap::new();
+    let mut versions = std::collections::BTreeSet::new();
+    let start = Utc.with_ymd_and_hms(2026, 12, 1, 12, 0, 0).unwrap();
+    for day in 0..5 {
+        let now = start + chrono::Duration::days(day);
+        let plan = core::preview_daily(&db, &cfg, now)?;
+        assert_eq!(plan.entries.len(), 5);
+        assert_eq!(
+            plan.entries.iter().filter(|e| e.preset == "Hệ A").count(),
+            2
+        );
+        assert_eq!(
+            serde_json::to_value(&plan)?,
+            serde_json::to_value(core::preview_daily(&db, &cfg, now)?)?
+        );
+        for entry in plan.entries {
+            assert!(entry.rendered.text.starts_with(&entry.preset));
+            versions.insert(entry.version);
+            *counts.entry(entry.account).or_insert(0) += usize::from(entry.preset == "Hệ A");
+        }
+    }
+    assert_eq!(counts.len(), 5);
+    assert!(counts.values().all(|n| *n == 2));
+    assert_eq!(versions.len(), 8);
+    cfg.posts.message = Some("Tin riêng".into());
+    assert!(
+        core::preview_daily(&db, &cfg, start)?
+            .entries
+            .iter()
+            .all(|e| e.rendered.text == "Tin riêng")
+    );
+    Ok(())
+}

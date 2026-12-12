@@ -1,5 +1,13 @@
 # BG_PR3A
 
+## Xoay mẫu A/B hằng ngày
+
+1. Nhập tin, chọn **Hệ A** hoặc **Hệ B**, bấm **Lưu làm mẫu**. Với mẫu cũ, mở **Tin nhắn**, chọn mẫu, chọn hệ rồi lưu lại.
+2. Chọn **Mẫu → Xoay A/B mỗi ngày** một lần. App lưu `posts.daily_ab` và dùng cho lượt thủ công lẫn lịch. Chọn một preset thường để tắt. Gõ trực tiếp sẽ thay nội dung của lượt thủ công hiện tại.
+3. Bấm **Xem trước** để xem tài khoản, hệ và nội dung hoặc bấm **Gửi** ngay.
+
+Với 5 tài khoản gửi sẵn sàng và 5 nhóm, mỗi lượt phân 2 tài khoản hệ A và 3 hệ B. Sau 5 ngày, mỗi tài khoản có 2 ngày A và 3 ngày B nếu danh sách giữ nguyên. Mỗi hệ xoay mẫu theo ngày địa phương, quay lại đầu khi hết. Mỗi tài khoản giữ cùng mẫu trong ngày khi danh sách và thứ tự không đổi. Lượt ngắn tiếp tục theo số nhóm đã xử lý trong vòng. Với số tài khoản khác, app làm tròn tỷ lệ 2/5 hoặc luân phiên A và B nếu chỉ có một tài khoản. Mẫu **Chung** nằm ngoài hai hệ.
+
 ## Soạn tin và gắn liên kết
 
 Bôi đen chữ hoặc emoji, chọn **Gắn link**, nhập URL HTTPS rồi bấm **Áp dụng**. Đặt con trỏ trong liên kết để sửa hoặc gỡ. Các đoạn trùng chữ có thể trỏ tới những địa chỉ khác nhau.

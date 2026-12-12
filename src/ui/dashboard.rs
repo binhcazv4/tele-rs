@@ -61,6 +61,11 @@ impl Dashboard {
             [&cfg.posts.default_preset],
             |r| r.get(0),
         )?;
+        let rotating = cfg.posts.daily_ab && cfg.posts.message.is_none();
+        let missing_pool = rotating
+            && count(
+                "SELECT count(DISTINCT json_extract(v.data,'$.pool')) FROM posts p JOIN post_versions v ON v.id=(SELECT MAX(id) FROM post_versions WHERE post=p.id) WHERE json_extract(v.data,'$.pool') IN ('A','B')",
+            )? < 2;
         let presets = count("SELECT count(*) FROM presets WHERE id!='__direct'")?;
         let saved = count(
             "SELECT count(*) FROM captures WHERE status IN ('verified_manual','verified_desktop')",
@@ -133,11 +138,14 @@ impl Dashboard {
             Some((0, "Chưa có tài khoản gửi đang bật và đã đăng nhập"))
         } else if available == 0 {
             Some((1, "Các nhóm đang bật đã có kết quả trong vòng"))
-        } else if cfg
-            .posts
-            .message
-            .as_ref()
-            .map_or(selected_posts == 0, |text| text.trim().is_empty())
+        } else if missing_pool {
+            Some((2, "Lưu ít nhất một mẫu ở mỗi hệ A và B"))
+        } else if !rotating
+            && cfg
+                .posts
+                .message
+                .as_ref()
+                .map_or(selected_posts == 0, |text| text.trim().is_empty())
         {
             Some((2, "Nhập tin nhắn hoặc chọn mẫu có nội dung"))
         } else {
@@ -226,7 +234,14 @@ impl Dashboard {
                     problem,
                 )
             } else if let Some(entry) = upcoming.get(&g.id) {
-                (entry.account_title.clone(), entry.post.clone())
+                (
+                    entry.account_title.clone(),
+                    if rotating {
+                        format!("{} · {}", entry.preset, entry.post)
+                    } else {
+                        entry.post.clone()
+                    },
+                )
             } else {
                 (String::new(), String::new())
             };
@@ -757,6 +772,11 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Mẫu");
                 self.message_picker(ui);
+                if self.cfg.posts.message.is_some() {
+                    Self::pool_picker(ui, &mut self.quick_pool);
+                } else if self.cfg.posts.daily_ab {
+                    ui.label("2 A · 3 B / 5 tài khoản");
+                }
 
                 if let Some(content) = self
                     .cfg
@@ -767,6 +787,7 @@ impl App {
                     && ui.small_button("Lưu làm mẫu").clicked()
                 {
                     let post = core::PostData {
+                        pool: self.quick_pool,
                         content: content.clone(),
                         formatting: true,
                         preset: "plain".into(),

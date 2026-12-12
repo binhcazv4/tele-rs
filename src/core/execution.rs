@@ -4,7 +4,7 @@ use crate::{
     database as db,
     ipc::{Rejection, Telegram},
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -112,6 +112,50 @@ pub(crate) fn preview_dashboard(
     preview_for(db, config, now, Some(&config.posts.default_preset), false)
 }
 
+struct DailyPools {
+    day: usize,
+    messages: [Vec<(i64, PostData, String)>; 2],
+}
+
+impl DailyPools {
+    fn load(db: &Connection, day: usize) -> Result<Self> {
+        let mut messages = [Vec::new(), Vec::new()];
+        let mut stmt = db.prepare(
+            "SELECT v.id,v.data,t.body FROM posts p
+            JOIN post_versions v ON v.id=(SELECT MAX(id) FROM post_versions WHERE post=p.id)
+            JOIN presets t ON t.id=p.preset
+            WHERE json_extract(v.data,'$.pool') IN ('A','B') ORDER BY p.id",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let post: PostData = serde_json::from_str(&row.get::<_, String>(1)?)?;
+            let index = usize::from(post.pool == Some(super::MessagePool::B));
+            messages[index].push((row.get(0)?, post, row.get(2)?));
+        }
+        if messages.iter().any(Vec::is_empty) {
+            return Err("Cần lưu ít nhất một mẫu ở mỗi hệ A và B".into());
+        }
+        Ok(Self { day, messages })
+    }
+
+    fn select(&self, account_index: usize, count: usize) -> &(i64, PostData, String) {
+        // Move the two A slots around the active roster, keeping assignments stable all day.
+        let slot = (account_index + count - self.day % count) % count;
+        let a_count = if count == 1 {
+            usize::from(self.day.is_multiple_of(2))
+        } else {
+            (count * 2 + 2) / 5
+        };
+        let (pool, offset) = if slot < a_count {
+            (0, a_count - slot - 1)
+        } else {
+            (1, count - slot - 1)
+        };
+        let choices = &self.messages[pool];
+        &choices[(self.day + offset) % choices.len()]
+    }
+}
+
 fn preview_for(
     db: &Connection,
     config: &Config,
@@ -149,6 +193,23 @@ fn preview_for(
         None
     };
     let publishers = publishers(db)?;
+    let pools = if config.posts.daily_ab && direct.is_none() {
+        Some(DailyPools::load(
+            db,
+            config.local(now).date_naive().num_days_from_ce() as usize,
+        )?)
+    } else {
+        None
+    };
+    let mut allocated: usize = if pools.is_some() {
+        db.query_row(
+            "SELECT count(*) FROM publish_intents WHERE cycle=? AND state!='cancelled'",
+            [cycle],
+            |row| row.get(0),
+        )?
+    } else {
+        0
+    };
     for group in db::groups(db)? {
         let excluded = if !group.enabled {
             "Đã tắt"
@@ -168,7 +229,12 @@ fn preview_for(
             ));
             continue;
         }
-        let Some(account) = publisher_for(&publishers, &group) else {
+        let assignment = if pools.is_some() && !publishers.is_empty() {
+            publishers.get(allocated % publishers.len())
+        } else {
+            publisher_for(&publishers, &group)
+        };
+        let Some(account) = assignment else {
             result.excluded.push((
                 super::group_label(&group.input, &group.title),
                 "Chưa có tài khoản đang bật và đã đăng nhập".into(),
@@ -183,7 +249,18 @@ fn preview_for(
             )
             .optional()?
             .unwrap_or(0);
-        if next.is_none()
+        if let Some(pools) = &pools {
+            let (version, post, body) =
+                pools.select(allocated % publishers.len(), publishers.len());
+            let rendered = render(body, post)?;
+            let hashes = if hash_attachments {
+                media_hashes(&rendered)?
+            } else {
+                Vec::new()
+            };
+            next = Some((*version, post.clone(), rendered, hashes));
+            allocated += 1;
+        } else if next.is_none()
             || (direct.is_none() && config.campaign.mode == Mode::DifferentPostPerGroup)
         {
             let row = match posts.next()? {
@@ -225,7 +302,12 @@ fn preview_for(
             } else {
                 post.title.clone()
             },
-            preset: post.preset.clone(),
+            preset: if pools.is_some() {
+                post.pool
+                    .map_or_else(|| post.preset.clone(), |pool| pool.label().into())
+            } else {
+                post.preset.clone()
+            },
             rendered: rendered.clone(),
             hashes: hashes.clone(),
         });

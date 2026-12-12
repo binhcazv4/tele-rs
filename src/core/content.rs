@@ -2,9 +2,26 @@ use crate::Result;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub enum MessagePool {
+    A,
+    B,
+}
+
+impl MessagePool {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::A => "Hệ A",
+            Self::B => "Hệ B",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PostData {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pool: Option<MessagePool>,
     pub title: String,
     pub content: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
